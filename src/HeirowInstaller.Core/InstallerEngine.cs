@@ -759,6 +759,10 @@ public sealed partial class InstallerEngine
         if (Path.GetFileNameWithoutExtension(source).Equals("heirowUpdater", StringComparison.OrdinalIgnoreCase)) return null;
         source = Path.GetFullPath(source);
         source = BootstrapWorkerPromotion.MaintenanceLauncher(source, options.TrustedPublisherKeySha256);
+        var frameworkDependent = File.Exists(Path.ChangeExtension(source, ".dll")) &&
+            File.Exists(Path.ChangeExtension(source, ".runtimeconfig.json"));
+        // Portable CLI and desktop builds can perform maintenance directly from the installed receipt.
+        if (!OperatingSystem.IsWindows() && frameworkDependent) return null;
         // A shared framework-dependent host can also be opened directly, without
         // its native coordinator. Its apphost has neither an embedded runtime nor
         // a product descriptor. Retain the receipt's content-verified standalone
@@ -766,13 +770,11 @@ public sealed partial class InstallerEngine
         if (previous?.UninstallerPath is { } retained &&
             !(scope == "user" && manifest.FormatVersion == 1) &&
             (!options.Isolated || Path.GetFullPath(retained).StartsWith(SharedInstallerHost.Root(scope, Path.GetDirectoryName(cache)!, true) + Path.DirectorySeparatorChar, InstallerPlatform.PathComparison)) &&
-            Environment.GetEnvironmentVariable(BootstrapWorkerPromotion.LauncherVariable) is null &&
-            File.Exists(Path.ChangeExtension(source, ".dll")) && File.Exists(Path.ChangeExtension(source, ".runtimeconfig.json")))
+            Environment.GetEnvironmentVariable(BootstrapWorkerPromotion.LauncherVariable) is null && frameworkDependent)
             return SharedInstallerHost.Validate(retained, scope, Path.GetDirectoryName(cache)!, options.Isolated);
         // Preserve older per-user framework-dependent maintenance hosts. New
         // format-2/shared packages require the standalone pooled executable.
-        var legacyDevelopmentHost = scope == "user" && manifest.FormatVersion == 1 &&
-            File.Exists(Path.ChangeExtension(source, ".dll")) && File.Exists(Path.ChangeExtension(source, ".runtimeconfig.json"));
+        var legacyDevelopmentHost = scope == "user" && manifest.FormatVersion == 1 && frameworkDependent;
         var shared = legacyDevelopmentHost ? null : SharedInstallerHost.Provision(source, scope, Path.GetDirectoryName(cache)!, options.Isolated);
         if (shared is not null) return shared;
         var destination = PackageSafety.UnderRoot(cache, "uninstaller/" + Path.GetFileName(source));

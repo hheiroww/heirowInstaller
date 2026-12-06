@@ -89,6 +89,7 @@ internal static class PortableVst3Checks
             var options = new InstallOptions
             {
                 StateRoot = Path.Combine(fixture, "state"), TargetDirectory = Path.Combine(fixture, "application"),
+                InstallerPath = Path.Combine(AppContext.BaseDirectory, "HeirowInstaller.CrossPlatform.Tests"),
                 RegisterProduct = false, RequireSignature = true, TrustedPublisherKeySha256 = package.PublisherKeySha256
             };
             var engine = new InstallerEngine();
