@@ -1,0 +1,72 @@
+name: Draft verified portable setup release
+on:
+  workflow_dispatch:
+    inputs:
+      verified_run:
+        description: Successful Portable installer workflow run ID on main
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: portable-setup-release
+
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERIFIED_RUN: ${{ inputs.verified_run }}
+    steps:
+      - name: Confirm the source run and collect its setup archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERIFIED_RUN" =~ ^[0-9]+$ ]]
+          run="$(gh api "repos/$GH_REPO/actions/runs/$VERIFIED_RUN")"
+          source_sha="$(jq -er '
+            select(.conclusion == "success" and .head_branch == "main" and
+              .path == ".github/workflows/portable.yml" and
+              (.event == "push" or .event == "workflow_dispatch") and
+              .head_repository.full_name == .repository.full_name)
+            | .head_sha' <<< "$run")"
+          [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+          gh run download "$VERIFIED_RUN" --pattern 'heirowInstaller-*' --dir packages
+
+          archives=()
+          version=''
+          for runtime in linux-x64 linux-arm64 osx-x64 osx-arm64; do
+            directory="packages/heirowInstaller-$runtime"
+            mapfile -t found < <(find "$directory" -maxdepth 1 -type f -name '*.tar.gz')
+            [[ "${#found[@]}" -eq 1 ]]
+            archive="${found[0]}"
+            filename="${archive##*/}"
+            [[ "$filename" =~ ^heirowInstaller-([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)-"$runtime"\.tar\.gz$ ]]
+            if [[ -z "$version" ]]; then version="${BASH_REMATCH[1]}"; fi
+            [[ "${BASH_REMATCH[1]}" == "$version" ]]
+            digest="$(sha256sum "$archive" | cut -d' ' -f1)"
+            grep -Fxq "$digest  $filename" "$directory/SHA256SUMS.txt"
+            printf '%s  %s\n' "$digest" "$filename" >> SHA256SUMS.txt
+            archives+=("$archive")
+          done
+
+          tag="portable-v$version"
+          [[ -z "$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq \
+            ".[] | select(.ref == \"refs/tags/$tag\") | .ref")" ]]
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "The $tag release already exists."
+            exit 1
+          fi
+          printf '%s\n' \
+            'Native heirowInstaller setup archives for macOS (Intel and Apple Silicon) and Linux (x64 and ARM64).' \
+            'Choose the archive for your OS and CPU, extract it, and run heirowInstaller Setup. Open your plugin .hinst file with heirowInstaller.' \
+            'The macOS setup contains an ad-hoc-signed application. Apple notarization is pending.' \
+            "Verified build: https://github.com/$GH_REPO/actions/runs/$VERIFIED_RUN" > release-notes.md
+          gh release create "$tag" "${archives[@]}" SHA256SUMS.txt \
+            --draft --target "$source_sha" --title "heirowInstaller $version for macOS and Linux" --notes-file release-notes.md
