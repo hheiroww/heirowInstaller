@@ -12,6 +12,12 @@ namespace HeirowInstaller.Core;
 internal sealed class RegisteredPublisherTrust
 {
     private const string SocketJackPin = "eab5ba01a94557088fd7b23d9569b2f289368964e9d4922a79970ecb13409e22";
+    private static readonly FrozenSet<string> PortableVst3ProductIds = new[]
+    {
+        "FruityLoopsCollab.linux-x64", "FruityLoopsCollab.linux-arm64", "FruityLoopsCollab.osx-x64", "FruityLoopsCollab.osx-arm64",
+        "heirowGranulizer.linux-x64", "heirowGranulizer.linux-arm64", "heirowGranulizer.osx-x64", "heirowGranulizer.osx-arm64",
+        "heirowVisualizer.linux-x64", "heirowVisualizer.linux-arm64", "heirowVisualizer.osx-x64", "heirowVisualizer.osx-arm64"
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
     private static readonly Lazy<RegisteredPublisherTrust> registered = new(ReadEmbedded);
     private readonly FrozenDictionary<string, string> products;
     internal static RegisteredPublisherTrust Default => registered.Value;
@@ -23,6 +29,12 @@ internal sealed class RegisteredPublisherTrust
         this.products = products.ToFrozenDictionary(pair => pair.Key, pair => pair.Value.ToLowerInvariant(), StringComparer.OrdinalIgnoreCase);
     }
     internal bool TryResolve(string productId, out string? pin) => products.TryGetValue(productId, out pin);
+
+    internal bool TryResolvePortableVst3(string productId, out string? pin)
+    {
+        pin = null;
+        return PortableVst3ProductIds.Contains(productId) && TryResolve(productId, out pin);
+    }
 
     private static RegisteredPublisherTrust ReadEmbedded()
     {
@@ -41,10 +53,13 @@ internal sealed class RegisteredPublisherTrust
         using var rsa = RSA.Create(); rsa.ImportFromPem(pem);
         if (rsa.KeySize < 2048 || !PackageSafety.HashEquals(Convert.ToHexString(SHA256.HashData(rsa.ExportSubjectPublicKeyInfo())), SocketJackPin))
             throw new CryptographicException("The registered public key fingerprint differs from the reviewed identity.");
-        return new(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        var products = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["heirowSnap"] = SocketJackPin, ["FruityLoopsCollab"] = SocketJackPin, ["heirowWebUI"] = SocketJackPin,
             ["heirowinstaller"] = SocketJackPin, ["heirowupdater"] = SocketJackPin
-        });
+        };
+        foreach (var productId in PortableVst3ProductIds)
+            products.Add(productId, SocketJackPin);
+        return new(products);
     }
 }

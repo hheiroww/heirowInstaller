@@ -74,6 +74,14 @@ public sealed partial class InstallerEngine
         if (recorded is not null) scope = recorded.Scope;
         var stateRoot = GetStateRoot(options, scope);
         var previous = recorded ?? FindInstalled(manifest.Id, options, scope);
+        // Official portable product IDs stay pinned even when a package omits its VST3 metadata.
+        if (options.TrustedPublisherKeySha256 is null && previous?.PublisherKeySha256 is null &&
+            registeredPublishers.TryResolvePortableVst3(manifest.Id, out var portablePin))
+        {
+            package.VerifySignature(portablePin, requireSignature: true);
+            options.TrustedPublisherKeySha256 = portablePin;
+            options.RequireSignature = true;
+        }
         var protectedModule = manifest.Modules.FirstOrDefault(module => module.Key.Equals("SocketJackSecurityLoader", StringComparison.OrdinalIgnoreCase));
         if (protectedModule.Key is not null)
         {

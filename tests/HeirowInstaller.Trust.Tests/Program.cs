@@ -11,7 +11,7 @@ void Reject(Action action, string message) { try { action(); } catch (Cryptograp
 using var publisher = RSA.Create(2048); using var attacker = RSA.Create(2048);
 string Pin(RSA key) => Convert.ToHexString(SHA256.HashData(key.ExportSubjectPublicKeyInfo())).ToLowerInvariant();
 var trusted = Pin(publisher); var forged = Pin(attacker);
-string Package(string id, string version, RSA key, string? outerPin = null, string? componentPin = null, string moduleId = "SocketJackSecurityLoader", bool duplicateModule = false)
+string Package(string id, string version, RSA key, string? outerPin = null, string? componentPin = null, string? moduleId = "SocketJackSecurityLoader", bool duplicateModule = false)
 {
     string area = Path.Combine(root, "package-" + ++build), source = Path.Combine(area, "source"), protectedFiles = Path.Combine(source, "SecurityLoader"); Directory.CreateDirectory(protectedFiles);
     File.WriteAllText(Path.Combine(source, "app.exe"), "Synthetic protected application " + version);
@@ -23,7 +23,7 @@ string Package(string id, string version, RSA key, string? outerPin = null, stri
     if (componentPin is not null) configuration["publisherKeySha256"] = componentPin;
     var manifest = new PackageManifest { Id = id, Name = "Protected trust fixture", Publisher = "SocketJack", Version = version, EntryPoint = "app.exe",
         TargetRuntime = InstallerPlatform.RuntimeIdentifier, TargetPlatform = InstallerPlatform.Current, UpdateUrl = "https://socketjack.com/installers/" + id + "/update.json", LegalDocuments = LegalFixture.For(id) };
-    manifest.Modules[moduleId] = JsonSerializer.SerializeToElement(configuration);
+    if (moduleId is not null) manifest.Modules[moduleId] = JsonSerializer.SerializeToElement(configuration);
     if (duplicateModule) manifest.Modules["socketjacksecurityloader"] = JsonSerializer.SerializeToElement(configuration);
     var keyPath = Path.Combine(area, "fixture.pem"); File.WriteAllText(keyPath, key.ExportPkcs8PrivateKeyPem());
     var json = Path.Combine(area, "manifest.json"); File.WriteAllText(json, JsonSerializer.Serialize(manifest, InstallerJson.Options));
@@ -87,6 +87,41 @@ catch (InvalidDataException exception) when (exception.Message.StartsWith("Dupli
 { Check(true, "case-insensitive duplicate installer module IDs are rejected during package validation"); }
 Check(RegisteredPublisherTrust.Default.TryResolve("HEIROWSNAP", out var officialPin) && officialPin == "eab5ba01a94557088fd7b23d9569b2f289368964e9d4922a79970ecb13409e22", "embedded reviewed identity and public PEM agree on the real SocketJack anchor");
 Check(!RegisteredPublisherTrust.Default.TryResolve("customer.custom", out _), "embedded official identity does not claim arbitrary customer products");
+foreach (var name in new[] { "FruityLoopsCollab", "heirowGranulizer", "heirowVisualizer" })
+foreach (var rid in new[] { "linux-x64", "linux-arm64", "osx-x64", "osx-arm64" })
+{
+    var id = $"{name}.{rid}";
+    Check(RegisteredPublisherTrust.Default.TryResolvePortableVst3(id.ToUpperInvariant(), out var pin) && pin == officialPin,
+        $"{id} resolves case-insensitively to the embedded SocketJack pin");
+}
+foreach (var id in new[] { "FruityLoopsCollab", "heirowGranulizer.win-x64", "heirowVisualizer.linux-x64.preview", "customer.custom.linux-x64" })
+    Check(!RegisteredPublisherTrust.Default.TryResolvePortableVst3(id, out _), $"{id} does not inherit portable VST3 trust");
+
+const string nativeId = "heirowVisualizer.linux-x64";
+var nativeRegistry = new RegisteredPublisherTrust(new Dictionary<string, string> { [nativeId] = trusted });
+var nativeEngine = new InstallerEngine(null, new WindowsNativeMigrationBackend(), nativeRegistry);
+using (var package = PackageReader.Open(Package(nativeId, "1", publisher, moduleId: null)))
+{
+    var options = Options("native-fresh");
+    Check(nativeEngine.Plan(package, options).Manifest.Id == nativeId && options.TrustedPublisherKeySha256 == trusted && options.RequireSignature,
+        "fresh native identity independently verifies and retains the registered pin without a protected module");
+    NoEffects(options, "native registered trust planning has no filesystem effects");
+    var wrong = Options("native-explicit-wrong"); wrong.TrustedPublisherKeySha256 = forged;
+    Reject(() => nativeEngine.Plan(package, wrong), "an incorrect explicit native pin cannot fall back to the registered key");
+    NoEffects(wrong, "wrong explicit native trust fails before filesystem effects");
+    var differentRegistry = new RegisteredPublisherTrust(new Dictionary<string, string> { [nativeId] = forged });
+    var explicitOptions = Options("native-explicit-correct"); explicitOptions.TrustedPublisherKeySha256 = trusted;
+    Check(new InstallerEngine(null, new WindowsNativeMigrationBackend(), differentRegistry).Plan(package, explicitOptions).Manifest.Id == nativeId,
+        "a correct explicit native publisher pin retains precedence over the compiled fallback");
+}
+using (var package = PackageReader.Open(Package(nativeId, "1", attacker, moduleId: null)))
+{
+    var options = Options("native-forgery");
+    Reject(() => nativeEngine.Plan(package, options), "an attacker-signed native identity cannot bypass the pin by omitting VST3 and protected metadata");
+    Check(options.TrustedPublisherKeySha256 is null && !options.RequireSignature, "a rejected native signature cannot set the effective pin");
+    NoEffects(options, "native signer forgery fails before filesystem effects");
+}
+
 using (var package = PackageReader.Open(official))
 {
     var differentRegistry = new InstallerEngine(null, new WindowsNativeMigrationBackend(), new RegisteredPublisherTrust(new Dictionary<string, string> { ["heirowSnap"] = forged }));
