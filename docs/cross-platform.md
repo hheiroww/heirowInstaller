@@ -131,6 +131,10 @@ The Mac app receives an ad-hoc signature; Developer ID signing and notarization
 for distribution require the publisher's Apple identity and a separate release.
 Do not append `.hinst` data to a signed Mach-O executable.
 
+The [Portable installer workflow](https://github.com/hheiroww/heirowInstaller/actions/workflows/portable.yml)
+provides setup archives with checksums for Linux x64 and ARM64, Intel Macs, and
+Apple Silicon Macs after the corresponding native setup checks pass.
+
 For application installers, `pack` creates portable `.hinst` files on any host.
 Linux also supports `build --runtime linux-x64 ... --output Example-Setup.run`
 with a matching self-contained Linux launcher. macOS uses the separate-payload
