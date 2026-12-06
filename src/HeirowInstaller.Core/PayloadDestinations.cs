@@ -15,10 +15,12 @@ public static class PayloadDestinations
         {
             PackageSafety.ValidateId(root.Id);
             if (!ids.Add(root.Id)) throw new InvalidDataException("Duplicate component installation root.");
-            if (root.KnownFolder is not ("commonFiles64" or "commonFiles32" or "userCommonFiles"))
-                throw new InvalidDataException("Unsupported component known folder.");
             root.RelativeDirectory = PackageSafety.NormalizeRelativePath(root.RelativeDirectory);
-            if (root.RelativeDirectory.Split('/').Length < 2)
+            if (root.KnownFolder == PortableVst3.KnownFolder)
+                PortableVst3.ValidateRoot(manifest, root);
+            else if (manifest.TargetPlatform != "windows" || root.KnownFolder is not ("commonFiles64" or "commonFiles32" or "userCommonFiles"))
+                throw new InvalidDataException("Unsupported component known folder for this platform.");
+            else if (!root.RelativeDirectory.Contains('/'))
                 throw new InvalidDataException("A component root must include a product directory beneath its known folder.");
         }
         foreach (var file in manifest.Payload)
@@ -105,10 +107,11 @@ public static class PayloadDestinations
             .Single(x => x.Id.Equals(file.TargetRoot, StringComparison.OrdinalIgnoreCase)), product.InstallDirectory, product.Scope, product.Isolated);
     }
 
-    private static string ResolveRoot(InstallationRootDefinition root, string installDirectory, string scope, bool isolated)
+    internal static string ResolveRoot(InstallationRootDefinition root, string installDirectory, string scope, bool isolated)
     {
         string parent;
         if (isolated) parent = PackageSafety.UnderRoot(installDirectory, ".component-roots/" + root.Id);
+        else if (root.KnownFolder == PortableVst3.KnownFolder) parent = PortableVst3.KnownFolderPath(scope);
         else
         {
             if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Component known folders require Windows.");

@@ -12,6 +12,7 @@ internal static class InstallerCli
 heirowInstaller — cross-platform installation and publishing
 
   pack <manifest.json> --source <directory> --output <package.hinst> [--sign-key <private.pem>]
+  pack-vst3 <manifest.json> --source <bundle.vst3> --output <package.hinst> --sign-key <private.pem>
   bundle <package.hinst> --launcher <single-file.exe> --output <setup.exe>
   bind-bootstrap <descriptor.json> --launcher <generic-native.exe> --output <setup.exe> --sign-key <pem>
   inspect-bootstrap <setup.exe> [--trust-key <sha256>]
@@ -97,6 +98,8 @@ All machine-scope work requires an elevated process. Commands return 0 on succes
             {
                 case "pack":
                     Print(PackageBuilder.Build(Subject(), parsed.Require("source"), parsed.Require("output"), await CreationOptionsAsync(parsed, Subject(), cancellation.Token))); break;
+                case "pack-vst3":
+                    Print(PackageBuilder.BuildVst3(Subject(), parsed.Require("source"), parsed.Require("output"), await CreationOptionsAsync(parsed, Subject(), cancellation.Token))); break;
                 case "inspect-execution-level":
                 {
                     var level = WindowsExecutablePrivileges.Read(Subject());

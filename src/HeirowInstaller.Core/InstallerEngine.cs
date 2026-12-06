@@ -154,6 +154,8 @@ public sealed partial class InstallerEngine
         if (NativeMigrationValidation.ForPlan(package, plan, previous, options, nativeMigrationBackend) is not null)
             plan.Operations.Add("Retire the exact signed legacy baseline, preserving recovery media, then install native application files");
         plan.Operations.Add(manifest.LegacyMsi is null ? $"Install {files.Count} verified files" : "Run Windows Installer with the original MSI database");
+        foreach (var vst3 in (manifest.InstallationRoots ?? []).Where(item => item.KnownFolder == PortableVst3.KnownFolder))
+            plan.Operations.Add("Install VST3 bundle to " + PayloadDestinations.ResolveRoot(vst3, target, scope, options.Isolated));
         if (plan.UseOriginalInstallDirectory) plan.Operations.Add("Preserve the original installer's authored destination");
         if (manifest.Registry.Count > 0) plan.Operations.Add($"Configure {manifest.Registry.Count} registry values");
         if (manifest.Shortcuts.Count > 0) plan.Operations.Add($"Create {manifest.Shortcuts.Count} shortcuts");

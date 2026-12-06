@@ -8,7 +8,13 @@ namespace HeirowInstaller.Core;
 
 public static class PackageBuilder
 {
-    public static PackageManifest Build(string manifestPath, string sourceDirectory, string outputPath, PackageBuildOptions? options = null)
+    public static PackageManifest Build(string manifestPath, string sourceDirectory, string outputPath, PackageBuildOptions? options = null) =>
+        Build(manifestPath, sourceDirectory, outputPath, options, vst3Bundle: false);
+
+    public static PackageManifest BuildVst3(string manifestPath, string bundleDirectory, string outputPath, PackageBuildOptions options) =>
+        Build(manifestPath, bundleDirectory, outputPath, options, vst3Bundle: true);
+
+    private static PackageManifest Build(string manifestPath, string sourceDirectory, string outputPath, PackageBuildOptions? options, bool vst3Bundle)
     {
         sourceDirectory = Path.GetFullPath(sourceDirectory);
         outputPath = Path.GetFullPath(outputPath);
@@ -18,6 +24,30 @@ public static class PackageBuilder
         PackageSafety.EnsureNoReparsePoints(sourceDirectory);
         var manifest = JsonSerializer.Deserialize<PackageManifest>(File.ReadAllText(manifestPath), InstallerJson.Options)
                        ?? throw new InvalidDataException("Manifest is empty.");
+        if (vst3Bundle)
+        {
+            if (manifest.Payload.Count != 0 || manifest.InstallationRoots?.Count > 0 || manifest.EntryPoint.Length > 0 || manifest.Shortcuts.Count > 0)
+                throw new InvalidDataException("VST3 package authoring generates its payload and component root from the bundle. Leave payload, installationRoots, entryPoint and shortcuts empty.");
+            var bundleDirectory = Path.TrimEndingDirectorySeparator(sourceDirectory);
+            var bundlePrefix = bundleDirectory + Path.DirectorySeparatorChar;
+            if (outputPath.StartsWith(bundlePrefix, InstallerPlatform.PathComparison) ||
+                Path.GetFullPath(manifestPath).StartsWith(bundlePrefix, InstallerPlatform.PathComparison))
+                throw new InvalidDataException("Keep the VST3 authoring manifest and output package outside the plug-in bundle.");
+            var root = new InstallationRootDefinition { Id = "plugin", KnownFolder = PortableVst3.KnownFolder, RelativeDirectory = Path.GetFileName(bundleDirectory) };
+            manifest.InstallationRoots = [root];
+            foreach (var path in EnumerateSafeFiles(sourceDirectory).Order(StringComparer.Ordinal))
+            {
+                var relative = PackageSafety.NormalizeRelativePath(Path.GetRelativePath(sourceDirectory, path));
+                manifest.Payload.Add(new()
+                {
+                    Source = relative,
+                    Path = root.Id + "/" + relative,
+                    TargetRoot = root.Id,
+                    UnixMode = OperatingSystem.IsWindows() && manifest.TargetPlatform == "macos" && PortableVst3.IsMacModule(relative) ? 493 : null
+                });
+            }
+            if (manifest.Payload.Count == 0) throw new InvalidDataException("The VST3 bundle is empty.");
+        }
         manifest.LegalDocuments = LegalDocumentRules.PrepareForCreation(manifest.Id, options?.LegalDocuments is { } suppliedLegal
             ? new() { PrivacyPolicy = suppliedLegal.PrivacyPolicy ?? manifest.LegalDocuments?.PrivacyPolicy,
                 TermsAndConditions = suppliedLegal.TermsAndConditions ?? manifest.LegalDocuments?.TermsAndConditions }
@@ -46,6 +76,8 @@ public static class PackageBuilder
         if (manifest.ApplicationLaunch is not null) manifest.FormatVersion = Math.Max(manifest.FormatVersion, 5);
         if (manifest.SharedPackages?.Count > 0 && signingKeyPath is null)
             throw new CryptographicException("Shared dependency declarations require a signed application package.");
+        if (manifest.InstallationRoots?.Any(root => root.KnownFolder == PortableVst3.KnownFolder) == true && signingKeyPath is null)
+            throw new CryptographicException("VST3 component declarations require a signed package.");
         if (manifest.Payload.Count == 0)
         {
             foreach (var path in EnumerateSafeFiles(sourceDirectory).Order(StringComparer.OrdinalIgnoreCase))

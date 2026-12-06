@@ -109,6 +109,7 @@ try
         Reject<IOException>(() => PackageSafety.UnderRoot(link, entry));
         Directory.Delete(link);
     }
+    checks += await PortableVst3Checks.RunAsync(root, key);
     if (args is ["--updater", var updaterPath])
     {
         manifest.Shortcuts = [];

@@ -15,7 +15,8 @@ public static class PackagePlatform
         if (Normalize(manifest.TargetPlatform) == "windows") return;
         if (Path.GetExtension(manifest.EntryPoint).ToLowerInvariant() is ".exe" or ".msi" ||
             manifest.LegacyMsi is not null || manifest.LegacyExecutable is not null || manifest.NativeMigration is not null ||
-            manifest.Registry.Count != 0 || manifest.Services.Count != 0 || manifest.Environment.Count != 0 || manifest.InstallationRoots?.Count > 0 ||
+            manifest.Registry.Count != 0 || manifest.Services.Count != 0 || manifest.Environment.Count != 0 ||
+            manifest.InstallationRoots?.Any(root => root.KnownFolder != PortableVst3.KnownFolder) == true ||
             manifest.Modules.Count != 0 || manifest.AffectedResources.Count != 0 || manifest.Prerequisites.Count != 0)
             throw new InvalidDataException("A non-Windows target cannot declare a Windows executable entry point or Windows installation operations.");
         foreach (var shortcut in manifest.Shortcuts)

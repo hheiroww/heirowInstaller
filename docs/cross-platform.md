@@ -80,6 +80,40 @@ with a quoted executable and explicit working directory. Portable shortcuts use
 `argumentList`, with each item passed as one literal argument. Uninstall restores
 previous launcher files and preserves unowned application data.
 
+## VST3 packages
+
+Use `pack-vst3` with the native build's complete `.vst3` directory. Supply the
+product ID, name, publisher, version, target platform, target runtime, and legal
+documents in the manifest. The command builds the signed payload list and
+component root from the bundle. Leave `payload`, `installationRoots`,
+`entryPoint`, and `shortcuts` empty for this command.
+
+```sh
+heirowInstaller.Cli pack-vst3 linux-x64.json --source ./heirowGranulizer.vst3 \
+  --output ./heirowGranulizer-linux-x64.hinst --sign-key /path/to/publisher-key.pem
+heirowInstaller.Cli install ./heirowGranulizer-linux-x64.hinst \
+  --trust-key "$publisher_fingerprint"
+```
+
+Use `linux-x64` or `linux-arm64` with `targetPlatform: "linux"`, and
+`osx-x64` or `osx-arm64` with `targetPlatform: "macos"`. Package each
+runtime separately. macOS bundles include `Contents/Info.plist`, the executable
+module in `Contents/MacOS`, and any signing files from the native build. Linux
+bundles include the shared module with the same base name as the bundle under
+`Contents/x86_64-linux` or `Contents/aarch64-linux`.
+
+| Scope | Linux | macOS |
+| --- | --- | --- |
+| User (default) | `~/.vst3/` | `~/Library/Audio/Plug-Ins/VST3/` |
+| Machine | `/usr/local/lib/vst3/` | `/Library/Audio/Plug-Ins/VST3/` |
+
+The installer tracks ownership of the files inside each bundle for repair,
+signed updates, and uninstall. Close the DAW before maintenance and rescan its
+VST3 folders after installation. Use the installed desktop application's package
+picker or the CLI to open the signed package. Package signing verifies delivery
+through heirowInstaller. Complete any Developer ID signing and notarization for
+the macOS plug-in before packaging.
+
 ## Build setup archives
 
 Run PowerShell 7 on the target operating system:
@@ -121,7 +155,6 @@ uses the session supplied by the application. DPAPI remembered publisher account
 are available on Windows.
 
 MSI, imported EXE backends, registry/environment/service modules, prerequisites,
-native Windows migration, component installation roots, and affected plugin
-resources are rejected for non-Windows manifests. Existing Windows installers
-keep these features. Native CI tests portable installation, execution, repair,
-signed updates, launchers, and removal on Windows, Linux, and macOS.
+native Windows migration, Windows known-folder roots, and affected plugin
+resources are Windows integrations. Native CI tests portable installation,
+execution, repair, signed updates, launchers, and removal.
