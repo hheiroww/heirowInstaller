@@ -759,8 +759,8 @@ public sealed partial class InstallerEngine
         if (Path.GetFileNameWithoutExtension(source).Equals("heirowUpdater", StringComparison.OrdinalIgnoreCase)) return null;
         source = Path.GetFullPath(source);
         source = BootstrapWorkerPromotion.MaintenanceLauncher(source, options.TrustedPublisherKeySha256);
-        var frameworkDependent = File.Exists(Path.ChangeExtension(source, ".dll")) &&
-            File.Exists(Path.ChangeExtension(source, ".runtimeconfig.json"));
+        var appHostStem = OperatingSystem.IsWindows() ? Path.ChangeExtension(source, null) : source;
+        var frameworkDependent = File.Exists(appHostStem + ".dll") && File.Exists(appHostStem + ".runtimeconfig.json");
         // Portable CLI and desktop builds can perform maintenance directly from the installed receipt.
         if (!OperatingSystem.IsWindows() && frameworkDependent) return null;
         // A shared framework-dependent host can also be opened directly, without
