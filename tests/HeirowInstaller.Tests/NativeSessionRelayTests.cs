@@ -88,9 +88,15 @@ internal sealed partial class AcceptanceSuite
                 }
                 Equal(before, requests); True(!owner.HasExited && !app.HasExited);
                 File.WriteAllText(Path.Combine(run, "exit.flag"), "exit"); await app.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
-                await owner.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15)); _ = await ownerOut; _ = await ownerError;
+                await owner.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15)); var ownerResponse = await ownerOut; _ = await ownerError;
                 if (phase == 0) { Equal(0, owner.ExitCode); True(currentCookie && !noCredentials); }
-                else { True(owner.ExitCode != 0); True(noCredentials && !currentCookie); }
+                else
+                {
+                    Equal(0, owner.ExitCode);
+                    using var result = JsonDocument.Parse(ownerResponse);
+                    Equal("sign-in-required", result.RootElement.GetProperty("status").GetString());
+                    True(requests > before && noCredentials && !currentCookie);
+                }
             }
             finally
             {
