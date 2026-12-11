@@ -12,7 +12,7 @@ param([string]$CliPath,[Parameter(Mandatory)][string]$LauncherPath,[string]$Outp
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'Native self-update acceptance requires Windows.' }
 $projectRoot = Split-Path $PSScriptRoot -Parent
-if (-not $CliPath) { $CliPath = Join-Path $projectRoot 'src/HeirowInstaller.Cli/bin/Release/net10.0/heirowInstaller.Cli.exe' }
+if (-not $CliPath) { $CliPath = Join-Path $projectRoot 'src/HeirowInstaller.Cli/bin/Release/net11.0/heirowInstaller.Cli.exe' }
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $projectRoot 'artifacts/windows-adapter-smoke' }
 $CliPath = [IO.Path]::GetFullPath($CliPath)
 $LauncherPath = [IO.Path]::GetFullPath($LauncherPath)

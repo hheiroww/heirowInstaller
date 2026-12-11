@@ -14,7 +14,7 @@ internal sealed partial class AcceptanceSuite
 #else
         const string configuration = "Release";
 #endif
-        var fixture = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", "RawMsiUpdateProbe", "bin", configuration, "net10.0", "RawMsiUpdateProbe.exe"));
+        var fixture = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", "RawMsiUpdateProbe", "bin", configuration, "net11.0", "RawMsiUpdateProbe.exe"));
         True(File.Exists(fixture));
         var source = Path.Combine(area, "source"); Directory.CreateDirectory(source);
         File.Copy(fixture, Path.Combine(source, "heirowUpdater.exe")); // Compiled PE only; it is never executed by this test.

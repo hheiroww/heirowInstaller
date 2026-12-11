@@ -19,7 +19,7 @@ internal sealed partial class AcceptanceSuite
             File.WriteAllText(Path.Combine(root, ".bootstrap-probe"), "heirowInstaller bootstrap acceptance\n");
             var source = Environment.GetEnvironmentVariable("HEIROWINSTALLER_TEST_FIXTURE_BIN") is { Length: > 0 } fixtureBin
                 ? Path.Combine(fixtureBin, name, configuration.ToLowerInvariant())
-                : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", name, "bin", configuration, "net10.0"));
+                : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", name, "bin", configuration, "net11.0"));
             var executable = Path.Combine(source, name + ".exe");
             var reference = new SharedUpdaterRuntimeReference { Version = FileVersionInfo.GetVersionInfo(executable).FileVersion!, Sha256 = PackageSafety.HashFile(executable), Size = new FileInfo(executable).Length };
             var profile = new UpdateCompanionConfiguration { ProductId = "test." + name, InstallDirectory = root, Scope = "user", Isolated = true, StateRoot = Path.Combine(area, "state"), SharedRuntime = reference };

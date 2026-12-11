@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [string]$RuntimeFrameworkVersion = '10.0.14',
+    [string]$RuntimeFrameworkVersion = '11.0.1',
     [ValidateSet('Debug','Release')][string]$Configuration = 'Release'
 )
 $ErrorActionPreference = 'Stop'

@@ -159,7 +159,7 @@ explicit task-owned `-DependencyCacheDirectory`.
 Build the maintenance package first with `Build-SharedToolkit.ps1`, supplying
 `-CliPath`, `-RuntimePackagePath`, `-RuntimePackageUrl`, and the established
 `-SigningKey`. The new recipe defaults `-ProjectZPackageVersion` to exact
-`[2026.11.20.1]`; every publish receives that same override. Its three native
+`[2026.12.10.1]`; every publish receives that same override. Its three native
 apphosts remain framework-dependent and share ordinary maintenance DLLs once.
 The builder verifies the canonical signed .NET archive and extracts its runtime
 once under `dotnet/` in the signed maintenance package. The cached installer,
@@ -189,7 +189,7 @@ from the reused maintenance revision and include their matching public notices.
 
 An application's `-RuntimePackagePath` still selects its application runtime
 independently of the maintenance toolkit. With an older maintenance package,
-the common recipe can reuse the application's main .NET 10 runtime archive.
+the common recipe can reuse the application's matching .NET runtime archive.
 For older maintenance paired with another runtime family, supply the separate
 `-MaintenanceRuntimePackagePath` and `-MaintenanceRuntimePackageUrl`. Maintenance
 URLs in the signed app dependency list must use its signed update origin.

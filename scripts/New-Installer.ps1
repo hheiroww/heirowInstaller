@@ -16,7 +16,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
-if (-not $Cli) { $Cli = Join-Path $projectRoot 'src/HeirowInstaller.Cli/bin/Release/net10.0/heirowInstaller.Cli.exe' }
+if (-not $Cli) { $Cli = Join-Path $projectRoot 'src/HeirowInstaller.Cli/bin/Release/net11.0/heirowInstaller.Cli.exe' }
 if (-not (Test-Path -LiteralPath $Cli)) { throw 'Build the CLI first or pass -Cli with the published executable.' }
 $Output = [IO.Path]::GetFullPath($Output)
 if ([bool]$SourceDirectory -eq [bool]$ApplicationProject) { throw 'Select either -SourceDirectory with complete published files or -ApplicationProject to publish its runtime.' }

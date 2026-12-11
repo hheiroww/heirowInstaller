@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][string]$CliPath,
     [Parameter(Mandatory)][string]$RuntimePackagePath,
     [Parameter(Mandatory)][uri]$RuntimePackageUrl,
-    [ValidatePattern('^\[\d+\.\d+\.\d+\.\d+\]$')][string]$ProjectZPackageVersion = '[2026.11.20.1]',
+    [ValidatePattern('^\[\d+\.\d+\.\d+\.\d+\]$')][string]$ProjectZPackageVersion = '[2026.12.10.1]',
     [string]$RootPackageCache = $(if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:USERPROFILE '.nuget/packages' }),
     [string]$Version,
     [ValidateSet('win-x64','win-arm64')][string]$Runtime = 'win-x64'
@@ -150,7 +150,7 @@ if ($RuntimePackageUrl.Scheme -ne 'https' -or $RuntimePackageUrl.UserInfo -or $R
 & $CliPath verify $RuntimePackagePath --require-signature | Out-Null
 if ($LASTEXITCODE) { throw 'Canonical runtime verification failed.' }
 $runtimeInspection = & $CliPath inspect $RuntimePackagePath | ConvertFrom-Json
-if ($LASTEXITCODE -or !$runtimeInspection.signed -or $runtimeInspection.manifest.id -cne 'socketjack.dotnet.desktop.10' -or $runtimeInspection.manifest.targetRuntime -cne $Runtime) { throw 'Supply the canonical signed .NET 10 Windows Desktop archive for this architecture.' }
+if ($LASTEXITCODE -or !$runtimeInspection.signed -or $runtimeInspection.manifest.id -cne 'socketjack.dotnet.desktop.11' -or $runtimeInspection.manifest.targetRuntime -cne $Runtime) { throw 'Supply the canonical signed .NET 11 Windows Desktop archive for this architecture.' }
 $runtimeVersion = $runtimeInspection.manifest.version
 $runtimePackageSha256 = (Get-FileHash -LiteralPath $RuntimePackagePath -Algorithm SHA256).Hash.ToLowerInvariant()
 foreach ($required in @('dotnet.exe',"host/fxr/$runtimeVersion/hostfxr.dll","shared/Microsoft.NETCore.App/$runtimeVersion/coreclr.dll","shared/Microsoft.WindowsDesktop.App/$runtimeVersion/PresentationFramework.dll")) {

@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.101
       - name: Engine, publisher and close-apps controller tests
         shell: pwsh
         run: ./scripts/Test.ps1
@@ -41,7 +41,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.101
       - name: Install the explicit official WiX compatibility backend
         run: dotnet tool install wix --version 5.0.2 --tool-path artifacts/tools/wix5
       - name: Publish standalone maintenance executables

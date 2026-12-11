@@ -2,7 +2,7 @@
 
 The installer desktop and updater use `ProjectZ.Linux` or `ProjectZ.macOS` on
 MonoGame DesktopGL. The Windows builds continue to use `ProjectZ`. All tools use
-.NET 10; recipients of a self-contained build do not need the SDK or runtime.
+.NET 11; recipients of a self-contained build do not need the SDK or runtime.
 Supported release RIDs are `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`,
 `osx-x64`, and `osx-arm64`. The legacy Windows release script remains x64.
 

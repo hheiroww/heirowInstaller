@@ -222,7 +222,7 @@ $noticesDirectory = Join-Path $payloadDirectory 'ThirdParty'
 New-Item -ItemType Directory -Path $noticesDirectory -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $projectRoot 'licenses/SharpDX-LICENSE.txt') -Destination (Join-Path $noticesDirectory 'SharpDX-LICENSE.txt')
 $projectZVersion = ([xml](Get-Content -LiteralPath (Join-Path $projectRoot 'Directory.Build.props') -Raw)).Project.PropertyGroup.ProjectZPackageVersion.InnerText.Trim([char[]]'[]')
-foreach ($notice in @(@("projectz/$projectZVersion/THIRD-PARTY-NOTICES.md",'ProjectZ-NOTICES.md'),@('socketjack/2026.10.24/License.txt','SocketJack-LICENSE.txt'))) {
+foreach ($notice in @(@("projectz/$projectZVersion/THIRD-PARTY-NOTICES.md",'ProjectZ-NOTICES.md'),@('socketjack/2026.12.10/License.txt','SocketJack-LICENSE.txt'))) {
     $noticePath = Join-Path $packageCacheRoot $notice[0]
     if (-not (Test-Path -LiteralPath $noticePath)) { throw "Required package notice is missing: $($notice[0])" }
     Copy-Item -LiteralPath $noticePath -Destination (Join-Path $noticesDirectory $notice[1])

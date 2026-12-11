@@ -12,9 +12,9 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'The actual Windows Installer acceptance test requires Windows.' }
 $projectRoot = Split-Path $PSScriptRoot -Parent
-if (-not $Cli) { $Cli = Join-Path $projectRoot 'src/HeirowInstaller.Cli/bin/Release/net10.0/heirowInstaller.Cli.exe' }
+if (-not $Cli) { $Cli = Join-Path $projectRoot 'src/HeirowInstaller.Cli/bin/Release/net11.0/heirowInstaller.Cli.exe' }
 if (-not $Wix) { $Wix = Join-Path $projectRoot 'artifacts/tools/wix5/wix.exe' }
-if (-not $RawMsiProbe) { $RawMsiProbe = Join-Path $projectRoot 'tests/HeirowInstaller.Tests/Fixtures/RawMsiUpdateProbe/bin/Release/net10.0/RawMsiUpdateProbe.exe' }
+if (-not $RawMsiProbe) { $RawMsiProbe = Join-Path $projectRoot 'tests/HeirowInstaller.Tests/Fixtures/RawMsiUpdateProbe/bin/Release/net11.0/RawMsiUpdateProbe.exe' }
 $Cli = [IO.Path]::GetFullPath($Cli); $Wix = [IO.Path]::GetFullPath($Wix); $RawMsiProbe = [IO.Path]::GetFullPath($RawMsiProbe)
 if (-not (Test-Path -LiteralPath $Cli) -or -not (Test-Path -LiteralPath $Wix) -or -not (Test-Path -LiteralPath $RawMsiProbe)) { throw 'Pass the built CLI, RawMsiUpdateProbe, and an explicitly selected official WiX executable.' }
 $id = [Guid]::NewGuid().ToString('N')

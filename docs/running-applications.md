@@ -57,7 +57,7 @@ The dedicated probe is a freshly compiled, marker-bound desktop application. It 
 ```powershell
 dotnet publish tests/HeirowInstaller.Tests/Fixtures/RunningApplicationProbe/RunningApplicationProbe.csproj -c Release -r win-x64 --self-contained false -o artifacts/running-application-probe -m:1 /nr:false /p:UseSharedCompilation=false
 dotnet build tests/HeirowInstaller.ProcessSafety.Tests/HeirowInstaller.ProcessSafety.Tests.csproj -c Release -m:1 /nr:false /p:UseSharedCompilation=false
-dotnet tests/HeirowInstaller.ProcessSafety.Tests/bin/Release/net10.0-windows/HeirowInstaller.ProcessSafety.Tests.dll artifacts/running-application-probe
+dotnet tests/HeirowInstaller.ProcessSafety.Tests/bin/Release/net11.0-windows/HeirowInstaller.ProcessSafety.Tests.dll artifacts/running-application-probe
 ```
 
 These checks cover path validation, feature selection, exact identities, unrelated same-name processes, noninteractive behavior, cancellation before state creation, save confirmation refusal, bounded non-pumping/windowless force, stale creation/path/PID consent, canceled force, a stuck coalesced discovery with no late close, replacement instances, an app opening during extraction, wait-only/service/helper exclusions, and an actual external plugin module.

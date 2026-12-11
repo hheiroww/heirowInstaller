@@ -12,7 +12,7 @@ internal sealed partial class AcceptanceSuite
 #else
         const string configuration = "Release";
 #endif
-        var executable = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", "ManualCheckApplicationProbe", "bin", configuration, "net10.0", "ManualCheckApplicationProbe.exe"));
+        var executable = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", "ManualCheckApplicationProbe", "bin", configuration, "net11.0", "ManualCheckApplicationProbe.exe"));
         var processes = new List<(Process Process, string Root)>();
         try
         {

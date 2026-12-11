@@ -591,7 +591,7 @@ internal sealed partial class AcceptanceSuite
 #else
         const string configuration = "Release";
 #endif
-        var fixture = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", "LegacyArgumentProbe", "bin", configuration, "net10.0"));
+        var fixture = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", "LegacyArgumentProbe", "bin", configuration, "net11.0"));
         foreach (var file in Directory.EnumerateFiles(fixture, "*", SearchOption.TopDirectoryOnly))
             if (Path.GetExtension(file).ToLowerInvariant() is ".exe" or ".dll" or ".json") File.Copy(file, Path.Combine(source, Path.GetFileName(file)));
         var manifest = Manifest("test.legacy-arguments", "1");
@@ -904,7 +904,7 @@ internal sealed partial class AcceptanceSuite
 #else
         const string configuration = "Release";
 #endif
-        var probe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", "LegacyArgumentProbe", "bin", configuration, "net10.0"));
+        var probe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", "LegacyArgumentProbe", "bin", configuration, "net11.0"));
         var source = Path.Combine(area, "source"); Directory.CreateDirectory(source);
         foreach (var file in Directory.EnumerateFiles(probe)) if (Path.GetExtension(file) is ".exe" or ".dll" or ".json") File.Copy(file, Path.Combine(source, Path.GetFileName(file)));
         File.WriteAllText(Path.Combine(source, "heirowUpdater.exe"), "non-executed updater fixture");
@@ -1009,7 +1009,7 @@ internal sealed partial class AcceptanceSuite
 #else
         const string configuration = "Release";
 #endif
-        var probeDirectory = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", "ManualCheckApplicationProbe", "bin", configuration, "net10.0"));
+        var probeDirectory = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", "ManualCheckApplicationProbe", "bin", configuration, "net11.0"));
         var source = Path.Combine(area, "source"); Directory.CreateDirectory(source);
         foreach (var name in new[] { "ManualCheckApplicationProbe.exe", "ManualCheckApplicationProbe.dll", "ManualCheckApplicationProbe.deps.json", "ManualCheckApplicationProbe.runtimeconfig.json" })
             File.Copy(Path.Combine(probeDirectory, name), Path.Combine(source, name));
@@ -1247,7 +1247,7 @@ internal sealed partial class AcceptanceSuite
 #else
         const string configuration = "Release";
 #endif
-        return Path.Combine(directory, "src", "HeirowUpdater", "bin", configuration, "net10.0-windows7.0", OperatingSystem.IsWindows() ? "heirowUpdater.exe" : "heirowUpdater");
+        return Path.Combine(directory, "src", "HeirowUpdater", "bin", configuration, "net11.0-windows7.0", OperatingSystem.IsWindows() ? "heirowUpdater.exe" : "heirowUpdater");
     }
     private static async Task<string> RunCli(string executable, IEnumerable<string> arguments)
     {

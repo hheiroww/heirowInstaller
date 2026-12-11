@@ -17,7 +17,7 @@ internal sealed partial class AcceptanceSuite
 #else
         const string configuration = "Release";
 #endif
-        var probe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", "ManualCheckApplicationProbe", "bin", configuration, "net10.0"));
+        var probe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", "ManualCheckApplicationProbe", "bin", configuration, "net11.0"));
         foreach (var name in new[] { "ManualCheckApplicationProbe.exe", "ManualCheckApplicationProbe.dll", "ManualCheckApplicationProbe.deps.json", "ManualCheckApplicationProbe.runtimeconfig.json" }) File.Copy(Path.Combine(probe, name), Path.Combine(source, name));
         var requests = 0; var currentCookie = false; var noCredentials = false;
         var feed = new UpdateFeed { ProductId = "test.native-session-relay", Name = "Owned native session fixture", Version = "1", Size = 1, Sha256 = new string('a', 64) };
@@ -116,7 +116,7 @@ internal sealed partial class AcceptanceSuite
 #else
         const string configuration = "Release";
 #endif
-        var probe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", "BootstrapCSharpProbe", "bin", configuration, "net10.0"));
+        var probe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", "BootstrapCSharpProbe", "bin", configuration, "net11.0"));
         foreach (var name in new[] { "BootstrapCSharpProbe.exe", "BootstrapCSharpProbe.dll", "BootstrapCSharpProbe.deps.json", "BootstrapCSharpProbe.runtimeconfig.json" }) File.Copy(Path.Combine(probe, name), Path.Combine(source, name));
         int requests = 0; bool receivedFirstBearer = false;
         var feed = new UpdateFeed { ProductId = "test.native-first-bootstrap-session", Name = "Owned first-session fixture", Version = "1", Size = 1, Sha256 = new string('a', 64) };

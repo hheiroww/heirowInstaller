@@ -76,7 +76,8 @@ try{
                 if($relative.StartsWith('/') -or $relative -match '(^|/)\.{1,2}(/|$)|[\x00-\x1f<>:"|?*]' -or $relative.Length -gt 240){throw 'Unsafe Microsoft ZIP entry path.'}
                 $unixType=($entry.ExternalAttributes -shr 16) -band 0xF000
                 if($unixType -notin @(0,0x8000) -or ($entry.ExternalAttributes -band 0x400)){throw 'Links are not permitted in runtime ZIPs.'}
-                $allowed=$relative -eq 'dotnet.exe' -or $relative -in @('LICENSE.txt','ThirdPartyNotices.txt') -or
+                $allowed=$relative -ceq 'dotnet.exe' -or $relative -cin @('LICENSE.txt','ThirdPartyNotices.txt') -or
+                    ($channel -ceq '11.0' -and $component -ceq 'runtime' -and $relative -ceq 'dnx.cmd') -or
                     $relative.StartsWith('host/fxr/'+$Version+'/',[StringComparison]::Ordinal) -or
                     $relative.StartsWith('shared/Microsoft.NETCore.App/'+$Version+'/',[StringComparison]::Ordinal) -or
                     $relative.StartsWith('shared/Microsoft.WindowsDesktop.App/'+$Version+'/',[StringComparison]::Ordinal)

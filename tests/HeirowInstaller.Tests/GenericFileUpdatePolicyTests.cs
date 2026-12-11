@@ -14,7 +14,7 @@ internal sealed partial class AcceptanceSuite
 #else
         const string configuration = "Release";
 #endif
-        var probe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", "RawMsiUpdateProbe", "bin", configuration, "net10.0", "RawMsiUpdateProbe.exe"));
+        var probe = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "Fixtures", "RawMsiUpdateProbe", "bin", configuration, "net11.0", "RawMsiUpdateProbe.exe"));
         File.Copy(probe, Path.Combine(source, "heirowUpdater.exe")); File.WriteAllText(Path.Combine(source, "application.exe"), "non-executed fixture");
         var downloads = 0; var feed = new UpdateFeed { ProductId = "test.generic-files", Name = "Generic policy fixture", Version = "2", PackageType = "exe", Sha256 = new string('a', 64), Size = 1 };
         await using var server = new LoopbackServer((NetworkRequest request) =>

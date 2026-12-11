@@ -3,9 +3,9 @@ function Get-ToolkitLocalRuntimeVersion($Manifest) {
     if (!$localFiles.Count) { return }
 
     $versions = @(foreach ($path in $localFiles) {
-        if ($path -cmatch '^dotnet/host/fxr/(10\.0\.[0-9]+)/hostfxr\.dll$') { $Matches[1] }
+        if ($path -cmatch '^dotnet/host/fxr/((?:10|11)\.0\.[0-9]+)/hostfxr\.dll$') { $Matches[1] }
     })
-    if ($versions.Count -ne 1) { throw 'The toolkit must have exactly one package-local .NET 10 hostfxr.' }
+    if ($versions.Count -ne 1) { throw 'The toolkit must have exactly one supported package-local Desktop runtime hostfxr.' }
     $version = $versions[0]
     foreach ($required in @('dotnet/dotnet.exe', "dotnet/shared/Microsoft.NETCore.App/$version/coreclr.dll",
         "dotnet/shared/Microsoft.WindowsDesktop.App/$version/PresentationFramework.dll")) {

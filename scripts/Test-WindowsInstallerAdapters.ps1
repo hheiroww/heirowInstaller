@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $IsWindows) { throw 'This acceptance test requires Windows and the Windows Installer service.' }
 if ($TestWaitAliases -and $SkipExecutableFixture) { throw '-TestWaitAliases requires the benign executable fixture.' }
 $projectRoot = Split-Path $PSScriptRoot -Parent
-if (-not $CliPath) { $CliPath = Join-Path $projectRoot 'src/HeirowInstaller.Cli/bin/Release/net10.0/heirowInstaller.Cli.exe' }
+if (-not $CliPath) { $CliPath = Join-Path $projectRoot 'src/HeirowInstaller.Cli/bin/Release/net11.0/heirowInstaller.Cli.exe' }
 if (-not $LauncherPath) { $LauncherPath = Join-Path $projectRoot 'artifacts/ui-published-final/heirowInstaller.exe' }
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $projectRoot 'artifacts/windows-adapter-smoke' }
 $CliPath = [IO.Path]::GetFullPath($CliPath)

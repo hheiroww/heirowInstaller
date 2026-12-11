@@ -8,7 +8,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
-if (-not $Cli) { $Cli = Join-Path $projectRoot 'src/HeirowInstaller.Cli/bin/Release/net10.0/heirowInstaller.Cli.exe' }
+if (-not $Cli) { $Cli = Join-Path $projectRoot 'src/HeirowInstaller.Cli/bin/Release/net11.0/heirowInstaller.Cli.exe' }
 $Cli = [IO.Path]::GetFullPath($Cli); $LauncherPath = [IO.Path]::GetFullPath($LauncherPath)
 $id = 'standalone-' + [Guid]::NewGuid().ToString('N').Substring(0,12)
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $projectRoot ('artifacts/standalone-authoring/' + $id) }

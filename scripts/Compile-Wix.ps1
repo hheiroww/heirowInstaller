@@ -16,7 +16,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
-if (-not $Cli) { $Cli = Join-Path $projectRoot 'src/HeirowInstaller.Cli/bin/Release/net10.0/heirowInstaller.Cli.exe' }
+if (-not $Cli) { $Cli = Join-Path $projectRoot 'src/HeirowInstaller.Cli/bin/Release/net11.0/heirowInstaller.Cli.exe' }
 if (-not (Test-Path -LiteralPath $Cli)) { throw 'Build the CLI or pass the portable published CLI with -Cli.' }
 $arguments = @('compile',[IO.Path]::GetFullPath($InputPath),'--output',[IO.Path]::GetFullPath($Output),'--wix',$Wix,'--arch',$Architecture)
 if ($MsBuild) { $arguments += @('--msbuild',$MsBuild) }
