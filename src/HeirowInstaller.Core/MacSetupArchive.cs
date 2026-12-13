@@ -199,7 +199,8 @@ internal static class MacSetupArchive
                 continue;
             }
             if (entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile) || entry.DataStream is not { } data ||
-                entry.Length < 1 || entry.Length > input.Length - input.Position || (entry.Mode & UnixFileMode.UserRead) == 0 ||
+                entry.DataOffset < 0 || entry.Length < 1 || entry.Length > input.Length - entry.DataOffset ||
+                (entry.Mode & UnixFileMode.UserRead) == 0 ||
                 (entry.Mode & (UnixFileMode.SetUser | UnixFileMode.SetGroup | UnixFileMode.StickyBit)) != 0)
                 throw InvalidArchive();
             switch (relative)
@@ -215,7 +216,7 @@ internal static class MacSetupArchive
                     StandaloneRuntimeInspector.RequireEmbeddedRuntime(data);
                     break;
                 case Package when entry.Length <= MaximumPackageLength:
-                    packageOffset = input.Position;
+                    packageOffset = entry.DataOffset;
                     packageLength = entry.Length;
                     break;
                 case CodeSignature or StapledTicket when entry.Length <= 4 * 1024 * 1024:
