@@ -330,8 +330,8 @@ internal sealed record AppArguments(string? PackagePath, string? CapturePath, st
             var directory = Path.GetDirectoryName(Path.GetFullPath(host))!;
             var sibling = Path.Combine(directory, "Application.hinst");
             var resource = Path.GetFullPath(Path.Combine(directory, "../Resources/Application.hinst"));
-            if (File.Exists(sibling)) package = sibling;
-            else if (OperatingSystem.IsMacOS() && directory.EndsWith(".app/Contents/MacOS", StringComparison.Ordinal) && File.Exists(resource)) package = resource;
+            if (OperatingSystem.IsMacOS() && directory.EndsWith(".app/Contents/MacOS", StringComparison.Ordinal) && File.Exists(resource)) package = resource;
+            else if (File.Exists(sibling)) package = sibling;
         }
         if (scope is not null && scope is not ("user" or "machine")) throw new ArgumentException("Scope must be user or machine.");
         if (smoke is not null) { state = Path.Combine(smoke, "state"); target = Path.Combine(smoke, "installed"); isolated = true; }

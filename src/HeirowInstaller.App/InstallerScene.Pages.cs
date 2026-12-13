@@ -96,7 +96,7 @@ internal sealed partial class InstallerScene
         PathField("workspace.manifest", "PACKAGE MANIFEST", Controller.ManifestPath, 232 - compact / 4f, value => Controller.ManifestPath = value, () =>
         {
             using var picker = new DesktopOpenFileDialog { Title = "Choose package manifest", Filter = "Package manifest|*.json|All files|*.*", CheckFileExists = true };
-            if (picker.ShowDialog() == PickerResult.OK) { Controller.ManifestPath = picker.FileName; if (string.IsNullOrWhiteSpace(Controller.SourceDirectory)) Controller.SourceDirectory = Path.GetDirectoryName(picker.FileName)!; Controller.Notify(); }
+            if (picker.ShowDialog() == PickerResult.OK) { Controller.SelectBuildManifest(picker.FileName); Controller.Notify(); }
         });
         PathField("workspace.source", "APPLICATION FILES OR .NET PROJECT", Controller.SourceDirectory, 318 - compact / 2f, value => Controller.SourceDirectory = value, () =>
         {
@@ -106,12 +106,16 @@ internal sealed partial class InstallerScene
         {
             using var picker = new DesktopOpenFileDialog { Title = "Choose an application project to publish", Filter = ".NET application project|*.csproj;*.vbproj;*.fsproj", CheckFileExists = true };
             if (picker.ShowDialog() == PickerResult.OK) { Controller.SourceDirectory = picker.FileName; Controller.Notify(); }
-        });
+        }, "Project", "Folder");
         PathField("workspace.output", "OUTPUT INSTALLER", Controller.OutputPath, 404 - 3 * compact / 4f, value => Controller.OutputPath = value, () =>
         {
-            using var picker = new DesktopSaveFileDialog { Title = "Choose output installer", Filter = "Standalone Windows setup|*.exe|heirowInstaller package|*.hinst", FileName = Path.GetFileName(Controller.OutputPath), DefaultExt = OperatingSystem.IsWindows() ? "exe" : "hinst", AddExtension = true };
+            using var picker = new DesktopSaveFileDialog { Title = "Choose output installer", Filter = "Setup installers|*.exe;*.run;*.app.tar|heirowInstaller package|*.hinst", FileName = Path.GetFileName(Controller.OutputPath), AddExtension = true };
             if (picker.ShowDialog() == PickerResult.OK) { Controller.OutputPath = picker.FileName; Controller.Notify(); }
-        });
+        }, () =>
+        {
+            using var picker = new DesktopOpenFileDialog { Title = "Choose a self-contained launcher for the target runtime", FileName = Controller.BuildLauncherPath, CheckFileExists = true };
+            if (picker.ShowDialog() == PickerResult.OK) { Controller.BuildLauncherPath = picker.FileName; Controller.Notify(); }
+        }, "Launcher");
         Text("RELEASE NOTES", Left, 490 - compact, BodyWidth, 22, 8.5f, Theme.Muted, true);
         Field("workspace.notes", Controller.ReleaseNotes, Left, 520 - compact, BodyWidth, value => Controller.ReleaseNotes = value, true, 52);
         Text(Controller.WindowsSigningSummary, Left, 578 - compact, BodyWidth - 380, 24, 9, Theme.Muted);
@@ -122,17 +126,18 @@ internal sealed partial class InstallerScene
             showLegalEditor = true; showPackageLegal = false; legalTextPage = 0; Controller.Notify();
             _ = Controller.LoadLegalDraftAsync(false);
         }, enabled: !Controller.Busy);
-        Action("workspace.build", Controller.OutputPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? "Build setup  →" : "Build package  →", Left, BodyBottom - 48, 192, () => _ = Controller.BuildAsync(), true, !Controller.Busy);
+        Action("workspace.build", Controller.OutputPath.EndsWith(".hinst", StringComparison.OrdinalIgnoreCase) ? "Build package  →" : "Build setup  →", Left, BodyBottom - 48, 192, () => _ = Controller.BuildAsync(), true, !Controller.Busy);
         Action("workspace.publish", "Host on SocketJack", Left + 206, BodyBottom - 48, 184, () => _ = Controller.PublishAsync(), enabled: !Controller.Busy, accent: Theme.Orange);
         Action("workspace.test", "Open built installer", Width - 220, BodyBottom - 48, 186, () => _ = Controller.OpenPackageAsync(Controller.BuiltPackagePath ?? Controller.OutputPath), enabled: !Controller.Busy && File.Exists(Controller.BuiltPackagePath ?? Controller.OutputPath));
     }
 
-    private void PathField(string id, string label, string value, float y, Action<string> changed, Action browse, Action? project = null)
+    private void PathField(string id, string label, string value, float y, Action<string> changed, Action browse,
+        Action? secondary = null, string secondaryLabel = "", string browseLabel = "Browse")
     {
         Text(label, Left, y, BodyWidth, 22, 8.5f, Theme.Muted, true);
-        Field(id, value, Left, y + 30, BodyWidth - (project is null ? 121 : 242), changed);
-        Action(id + ".browse", project is null ? "Browse" : "Folder", Width - (project is null ? 142 : 263), y + 30, 108, browse, enabled: !Controller.Busy);
-        if (project is not null) Action(id + ".project", "Project", Width - 142, y + 30, 108, project, enabled: !Controller.Busy);
+        Field(id, value, Left, y + 30, BodyWidth - (secondary is null ? 121 : 242), changed);
+        Action(id + ".browse", browseLabel, Width - (secondary is null ? 142 : 263), y + 30, 108, browse, enabled: !Controller.Busy);
+        if (secondary is not null) Action(id + "." + secondaryLabel.ToLowerInvariant(), secondaryLabel, Width - 142, y + 30, 108, secondary, enabled: !Controller.Busy);
     }
 
     private void BuildActivity()

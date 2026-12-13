@@ -5,6 +5,7 @@ param(
     [string]$Version,
     [string]$OutputDirectory,
     [string]$SigningKey,
+    [string]$MacOSSigningIdentity,
     [string]$UpdateUrl,
     [string]$ProjectZPackageVersion,
     [switch]$SkipTests
@@ -14,6 +15,7 @@ $projectRoot = Split-Path $PSScriptRoot -Parent
 if (-not $Runtime) { $Runtime = if ($IsMacOS) { 'osx-' } elseif ($IsLinux) { 'linux-' } else { throw 'Run portable archive creation on Linux or macOS.' }; $Runtime += [Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant() }
 $platform = if ($Runtime.StartsWith('osx-')) { 'macos' } else { 'linux' }
 if (($platform -eq 'macos' -and -not $IsMacOS) -or ($platform -eq 'linux' -and -not $IsLinux)) { throw 'Create each archive on its target operating system so executable modes and native app signing are preserved.' }
+if ($MacOSSigningIdentity -and -not $IsMacOS) { throw 'macOS app signing requires a macOS build host.' }
 if ($UpdateUrl -and -not $SigningKey) { throw 'Automatic application updates require a publisher signing key.' }
 if (-not $Version) { $Version = ([xml](Get-Content -LiteralPath (Join-Path $projectRoot 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version }
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $projectRoot "artifacts/portable/$Version/$Runtime" }
@@ -86,27 +88,12 @@ $pack = @('run','--project',(Join-Path $projectRoot 'src/HeirowInstaller.Cli'),'
     '--legal-documents',(Join-Path $projectRoot 'legal/heirowinstaller/legal-documents.json'))
 if ($SigningKey) { $pack += @('--sign-key',[IO.Path]::GetFullPath($SigningKey)) }
 Invoke-DotNet $pack
-$distribution = Join-Path $build "heirowInstaller-$Runtime"
-if ($platform -eq 'macos') {
-    $app = Join-Path $distribution 'heirowInstaller Setup.app/Contents'
-    New-Item -ItemType Directory -Path (Join-Path $app 'MacOS'),(Join-Path $app 'Resources') -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $payload 'heirowInstaller') -Destination (Join-Path $app 'MacOS/heirowInstaller')
-    Copy-Item -LiteralPath $package -Destination (Join-Path $app 'Resources/Application.hinst')
-    $bundleVersion = (($Version -split '[+\-]')[0] -split '\.')[0..2] -join '.'
-    $plist = '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>heirowInstaller</string><key>CFBundleIdentifier</key><string>com.socketjack.heirowinstaller.setup</string><key>CFBundleName</key><string>heirowInstaller Setup</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>' + $bundleVersion + '</string><key>NSHighResolutionCapable</key><true/></dict></plist>'
-    [IO.File]::WriteAllText((Join-Path $app 'Info.plist'),$plist)
-    & /usr/bin/codesign --force --sign - (Split-Path $app -Parent)
-    if ($LASTEXITCODE -ne 0) { throw 'Ad-hoc application signing failed.' }
-} else {
-    New-Item -ItemType Directory -Path $distribution -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $payload 'heirowInstaller') -Destination (Join-Path $distribution 'heirowInstaller-Setup')
-    Copy-Item -LiteralPath $package -Destination (Join-Path $distribution 'Application.hinst')
-}
-Copy-Item -LiteralPath (Join-Path $payload 'heirowInstaller.Cli') -Destination $distribution
-foreach ($document in @('LICENSE','THIRD-PARTY-NOTICES.md')) { Copy-Item -LiteralPath (Join-Path $payload $document) -Destination $distribution }
-Copy-Item -LiteralPath $notices -Destination $distribution -Recurse
-$archive = Join-Path $OutputDirectory "heirowInstaller-$Version-$Runtime.tar.gz"
-& tar -czf $archive -C $build ([IO.Path]::GetFileName($distribution))
-if ($LASTEXITCODE -ne 0) { throw 'Portable archive creation failed.' }
-@($package,$archive) | ForEach-Object { "$((Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_))" } | Set-Content -LiteralPath (Join-Path $OutputDirectory 'SHA256SUMS.txt') -Encoding utf8NoBOM
-Write-Output "Built $Runtime package and setup archive in $OutputDirectory"
+$extension = if ($platform -eq 'macos') { '.app.tar' } else { '.run' }
+$setup = Join-Path $OutputDirectory "heirowInstaller-$Version-$Runtime$extension"
+$bundle = @('run','--project',(Join-Path $projectRoot 'src/HeirowInstaller.Cli'),'-c','Release','--',
+    'bundle',$package,'--launcher',(Join-Path $payload 'heirowInstaller'),'--output',$setup)
+if ($MacOSSigningIdentity) { $bundle += @('--macos-signing-identity',$MacOSSigningIdentity) }
+Invoke-DotNet $bundle
+Invoke-DotNet @('run','--project',(Join-Path $projectRoot 'src/HeirowInstaller.Cli'),'-c','Release','--','verify',$setup)
+@($package,$setup) | ForEach-Object { "$((Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($_))" } | Set-Content -LiteralPath (Join-Path $OutputDirectory 'SHA256SUMS.txt') -Encoding utf8NoBOM
+Write-Output "Built $Runtime executable setup and update package in $OutputDirectory"

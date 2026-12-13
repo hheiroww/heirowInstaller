@@ -4,7 +4,7 @@ New creation requires both actual [Privacy Policy and Terms and Conditions](lega
 
 SocketJack provides installer hosting separately from [Windows code signing](windows-code-signing.md). Windows signing is currently optional; unsigned Windows releases remain labeled unverified. When hosting policy requires verified Windows publishers, upload a Setup.exe signed with your own trusted identity. Non-Windows .hinst packages declare their signed `targetPlatform` explicitly and are exempt from Windows Authenticode; omission defaults to Windows. The current Setup.exe runtime supports Windows installation.
 
-A distributed application setup can be one `.exe` containing its installer runtime and verified payload. The recipient does not need an installed copy of heirowInstaller, the .NET SDK, or the WiX compiler. The application's own native prerequisites still need to be embedded or authored explicitly.
+A distributed application setup contains its installer runtime and verified payload. Use `.exe` on Windows, `.run` on Linux, and `.app.tar` containing the setup app on macOS. The recipient does not need an installed copy of heirowInstaller, the .NET SDK, or the WiX compiler. The application's own native prerequisites still need to be embedded or authored explicitly. See [cross-platform setup authoring](cross-platform.md#build-native-setups) for Unix launcher and signing options.
 
 The application entry point is protected by a running-application consent step. Declare exact `affectedResources` for external plugin binaries so their hosts can be listed safely before maintenance; see [running applications](running-applications.md) for authoring and SDK callbacks.
 
@@ -24,7 +24,7 @@ heirowInstaller.Cli.exe build installer.json --project .\MyApp\MyApp.csproj `
 
 The project route runs `dotnet publish --self-contained true`, bundles managed/native runtime content, then includes the complete output in the package. `--framework` selects a target in a multi-targeted project. The native folder route also works with applications built outside .NET; include every file needed by that application. The setup launcher does not install heirowInstaller as a separate product.
 
-`scripts/New-Installer.ps1` exposes these commands with `-SourceDirectory` or `-ApplicationProject`. A `.hinst` output remains useful for managed distribution; an `.exe` is the standalone recipient-facing setup. `pack` and `bundle` remain available separately.
+`scripts/New-Installer.ps1` exposes these commands with `-SourceDirectory` or `-ApplicationProject`. Use the standalone setup for the recipient and retain the `.hinst` for package and update workflows. `pack` and `bundle` remain available separately.
 
 ## Windows publisher signing
 

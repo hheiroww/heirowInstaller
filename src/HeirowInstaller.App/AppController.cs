@@ -55,6 +55,7 @@ internal sealed partial class AppController : IDisposable
     internal double Progress { get; private set; }
     internal string ManifestPath { get; set; } = "";
     internal string SourceDirectory { get; set; } = "";
+    internal string BuildLauncherPath { get; set; } = "";
     internal string OutputPath { get; set; } = "";
     internal string ReleaseNotes { get; set; } = "";
     internal string? LicenseText { get; private set; }
@@ -89,7 +90,7 @@ internal sealed partial class AppController : IDisposable
     {
         this.game = game;
         this.arguments = arguments;
-        OutputPath = Path.Combine(Settings.DefaultOutputDirectory, OperatingSystem.IsWindows() ? "application-Setup.exe" : "application.hinst");
+        OutputPath = DefaultSetupPath(InstallerPlatform.RuntimeIdentifier);
         AddActivity("Desktop ready", "Choose an application package to review its installation settings.");
     }
 
@@ -101,7 +102,7 @@ internal sealed partial class AppController : IDisposable
             var settings = Task.Run(DesktopSettings.Load);
             if (IsWizard) await settings;
             else await Task.WhenAll(RefreshInstalledAsync(), RefreshUpdaterAvailabilityAsync(), RestoreAccountAsync(renew: true, Cancellation!.Token), settings);
-            await game.OnUiAsync(() => { Settings = settings.Result; OutputPath = Path.Combine(Settings.DefaultOutputDirectory, OperatingSystem.IsWindows() ? "application-Setup.exe" : "application.hinst"); End("Ready when you are", "Open a package or check your installed applications for updates."); });
+            await game.OnUiAsync(() => { Settings = settings.Result; OutputPath = DefaultSetupPath(InstallerPlatform.RuntimeIdentifier); End("Ready when you are", "Open a package or check your installed applications for updates."); });
             await PrepareAdministratorOnOpenAsync();
         }
         catch (Exception error) { await ErrorAsync("Could not load applications", error); }
@@ -559,6 +560,25 @@ internal sealed partial class AppController : IDisposable
         catch (Exception error) { await ErrorAsync("Update stopped", error); }
     }
 
+    private string DefaultSetupPath(string runtime) => Path.Combine(Settings.DefaultOutputDirectory, "application-Setup" + StandaloneInstallerBuilder.SetupExtension(runtime));
+
+    internal void SelectBuildManifest(string path)
+    {
+        ManifestPath = path;
+        if (string.IsNullOrWhiteSpace(SourceDirectory)) SourceDirectory = Path.GetDirectoryName(path)!;
+        if (!PackagePlatform.SupportedRuntimes.Any(runtime => OutputPath.Equals(DefaultSetupPath(runtime), InstallerPlatform.PathComparison))) return;
+        try
+        {
+            var manifest = JsonSerializer.Deserialize<PackageManifest>(File.ReadAllText(path), InstallerJson.Options);
+            var runtime = manifest?.TargetRuntime ?? InstallerPlatform.RuntimeIdentifier;
+            if (PackagePlatform.SupportedRuntimes.Contains(runtime)) OutputPath = DefaultSetupPath(runtime);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            // Build reports unreadable and invalid manifests.
+        }
+    }
+
     internal async Task BuildAsync()
     {
         if (Busy) return;
@@ -567,24 +587,31 @@ internal sealed partial class AppController : IDisposable
         var manifest = ManifestPath; var source = SourceDirectory; var output = OutputPath;
         try
         {
-            if (windowsSigning.Provider != "none" && !output.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            var packageOnly = output.EndsWith(".hinst", StringComparison.OrdinalIgnoreCase);
+            if (windowsSigning.Provider != "none" && packageOnly)
                 throw new InvalidOperationException("Windows publisher signing requires an EXE setup. Choose an .exe output, or disable Windows signing to build a .hinst package.");
             var signingKey = Environment.GetEnvironmentVariable("HEIROWINSTALLER_SIGNING_KEY_PATH");
             signingKey = string.IsNullOrWhiteSpace(signingKey) ? null : signingKey;
             var legal = await LegalForBuildAsync(manifest);
             PackageManifest result;
             WindowsCodeSigningResult? windowsSignature = null;
-            if (output.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            if (!packageOnly)
             {
                 var metadata = JsonSerializer.Deserialize<PackageManifest>(await File.ReadAllTextAsync(manifest, Cancellation!.Token), InstallerJson.Options) ?? throw new InvalidDataException("The application manifest is empty.");
+                var runtime = metadata.TargetRuntime ?? InstallerPlatform.RuntimeIdentifier;
+                var localRuntime = runtime == InstallerPlatform.RuntimeIdentifier;
+                var launcher = string.IsNullOrWhiteSpace(BuildLauncherPath) ? Environment.GetEnvironmentVariable("HEIROWINSTALLER_LAUNCHER_PATH") : BuildLauncherPath;
+                if (launcher is null && localRuntime && !PackageReader.HasEmbeddedPackage(DirectX11Fallback.CurrentPrimaryHostPath))
+                    launcher = DirectX11Fallback.CurrentPrimaryHostPath;
                 var project = File.Exists(source) && Path.GetExtension(source).ToLowerInvariant() is ".csproj" or ".vbproj" or ".fsproj";
-                var updater = metadata.UpdateCompanion is null ? null : await Task.Run(ResolveUpdater);
+                var updater = metadata.UpdateCompanion is null || !localRuntime ? null : await Task.Run(ResolveUpdater);
                 var buildOptions = new StandaloneBuildOptions
                 {
                     SourceDirectory = project ? null : source, ApplicationProjectPath = project ? source : null,
-                    LauncherPath = Environment.GetEnvironmentVariable("HEIROWINSTALLER_LAUNCHER_PATH") ?? DirectX11Fallback.CurrentPrimaryHostPath,
+                    LauncherPath = launcher,
                     SigningKeyPath = signingKey, UpdateCompanionExecutablePath = string.IsNullOrEmpty(updater) ? null : updater,
-                    WindowsCodeSigning = windowsSigning,
+                    Runtime = runtime,
+                    WindowsCodeSigning = metadata.TargetPlatform == "windows" ? windowsSigning : null,
                     LegalDocuments = legal
                 };
                 var reporter = Reporter(); var cancellationToken = Cancellation.Token;

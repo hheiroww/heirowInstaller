@@ -24,7 +24,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       VERIFIED_RUN: ${{ inputs.verified_run }}
     steps:
-      - name: Confirm the source run and collect its setup archives
+      - name: Confirm the source run and collect its native installers
         shell: bash
         run: |
           set -euo pipefail
@@ -39,21 +39,25 @@ jobs:
           [[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
           gh run download "$VERIFIED_RUN" --pattern 'heirowInstaller-*' --dir packages
 
-          archives=()
+          installers=()
           version=''
           for runtime in linux-x64 linux-arm64 osx-x64 osx-arm64; do
             directory="packages/heirowInstaller-$runtime"
-            mapfile -t found < <(find "$directory" -maxdepth 1 -type f -name '*.tar.gz')
+            case "$runtime" in
+              linux-*) extension='run';;
+              osx-*) extension='app.tar';;
+            esac
+            mapfile -t found < <(find "$directory" -maxdepth 1 -type f -name "*.$extension")
             [[ "${#found[@]}" -eq 1 ]]
-            archive="${found[0]}"
-            filename="${archive##*/}"
-            [[ "$filename" =~ ^heirowInstaller-([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)-"$runtime"\.tar\.gz$ ]]
+            installer="${found[0]}"
+            filename="${installer##*/}"
+            [[ "$filename" =~ ^heirowInstaller-([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)-"$runtime"\."$extension"$ ]]
             if [[ -z "$version" ]]; then version="${BASH_REMATCH[1]}"; fi
             [[ "${BASH_REMATCH[1]}" == "$version" ]]
-            digest="$(sha256sum "$archive" | cut -d' ' -f1)"
+            digest="$(sha256sum "$installer" | cut -d' ' -f1)"
             grep -Fxq "$digest  $filename" "$directory/SHA256SUMS.txt"
             printf '%s  %s\n' "$digest" "$filename" >> SHA256SUMS.txt
-            archives+=("$archive")
+            installers+=("$installer")
           done
 
           tag="portable-v$version"
@@ -64,9 +68,9 @@ jobs:
             exit 1
           fi
           printf '%s\n' \
-            'Native heirowInstaller setup archives for macOS (Intel and Apple Silicon) and Linux (x64 and ARM64).' \
-            'Choose the archive for your OS and CPU, extract it, and run heirowInstaller Setup. Open your plugin .hinst file with heirowInstaller.' \
+            'Native heirowInstaller setups for macOS (Intel and Apple Silicon) and Linux (x64 and ARM64).' \
+            'On Linux, mark the .run file executable and run it. On macOS, extract the .app.tar and open the Setup application.' \
             'The macOS setup contains an ad-hoc-signed application. Apple notarization is pending.' \
             "Verified build: https://github.com/$GH_REPO/actions/runs/$VERIFIED_RUN" > release-notes.md
-          gh release create "$tag" "${archives[@]}" SHA256SUMS.txt \
+          gh release create "$tag" "${installers[@]}" SHA256SUMS.txt \
             --draft --target "$source_sha" --title "heirowInstaller $version for macOS and Linux" --notes-file release-notes.md

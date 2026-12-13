@@ -15,6 +15,7 @@ internal sealed class RegisteredPublisherTrust
     private static readonly FrozenSet<string> PortableVst3ProductIds = new[]
     {
         "FruityLoopsCollab.linux-x64", "FruityLoopsCollab.linux-arm64", "FruityLoopsCollab.osx-x64", "FruityLoopsCollab.osx-arm64",
+        "heirowCrowdShout.linux-x64", "heirowCrowdShout.linux-arm64", "heirowCrowdShout.osx-x64", "heirowCrowdShout.osx-arm64",
         "heirowGranulizer.linux-x64", "heirowGranulizer.linux-arm64", "heirowGranulizer.osx-x64", "heirowGranulizer.osx-arm64",
         "heirowVisualizer.linux-x64", "heirowVisualizer.linux-arm64", "heirowVisualizer.osx-x64", "heirowVisualizer.osx-arm64"
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);

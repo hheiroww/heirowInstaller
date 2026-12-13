@@ -191,7 +191,7 @@ public sealed class PackageReader : IDisposable
     {
         IsMetadataOnly = metadataOnly;
         PackagePath = Path.GetFullPath(path);
-        stream = BundleBuilder.OpenPackageStream(PackagePath);
+        stream = BundleBuilder.OpenPackageStream(PackagePath, out var macSetup);
         try
         {
             archive = OpenArchive(stream, PackagePath);
@@ -207,6 +207,9 @@ public sealed class PackageReader : IDisposable
             using (var buffer = new MemoryStream()) { source.CopyTo(buffer); manifestBytes = buffer.ToArray(); }
             Manifest = JsonSerializer.Deserialize<PackageManifest>(manifestBytes, InstallerJson.Options) ?? throw new InvalidDataException("Empty package manifest.");
             PackageSafety.ValidateManifest(Manifest, true);
+            if (macSetup is { } setup && (metadataOnly || Manifest.TargetPlatform != "macos" ||
+                Manifest.TargetRuntime != setup.Runtime || Manifest.Id != setup.ProductId))
+                throw new InvalidDataException("The macOS setup executable and signed package must target the same product and runtime.");
             if (Manifest.NativeMigration?.Baselines.Any(x => x.Backend == InnoOwnedPolicy.Backend) == true)
                 IncrementalPackageIO.ValidateJson(manifestBytes);
             var permitted = new HashSet<string>(Manifest.Payload.Select(x => "payload/" + x.Path), StringComparer.OrdinalIgnoreCase) { "manifest.json", "signature.json" };
@@ -355,9 +358,11 @@ public static class BundleBuilder
         var output = Path.GetFullPath(outputExePath);
         if (output.Equals(launcher, StringComparison.OrdinalIgnoreCase) || output.Equals(package, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Bundle output must differ from its inputs.");
+        string platform;
         using (var reader = PackageReader.Open(package))
         {
-            if (reader.Manifest.TargetPlatform == "macos") throw new PlatformNotSupportedException("Use an application bundle with a separate Application.hinst payload on macOS; appending data invalidates Mach-O signing.");
+            platform = reader.Manifest.TargetPlatform;
+            if (platform == "macos") throw new PlatformNotSupportedException("Use the standalone builder to create a macOS setup app archive.");
             LegalDocumentRules.RequireForCreation(reader.Manifest);
             reader.VerifyAsync().GetAwaiter().GetResult();
         }
@@ -385,7 +390,12 @@ public static class BundleBuilder
                 }
             }
             using (var verify = PackageReader.Open(temporary)) verify.VerifyAsync().GetAwaiter().GetResult();
-            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temporary, File.GetUnixFileMode(launcher));
+            if (!OperatingSystem.IsWindows())
+            {
+                var mode = File.GetUnixFileMode(launcher);
+                if (platform == "linux") mode |= UnixFileMode.UserExecute;
+                File.SetUnixFileMode(temporary, mode);
+            }
             File.Move(temporary, output, true);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
@@ -418,7 +428,7 @@ public static class BundleBuilder
     public static bool HasEmbeddedPackage(string path)
     {
         using var file = File.OpenRead(path);
-        return TryReadFooter(file, out _, out _, out _);
+        return TryReadFooter(file, out _, out _, out _) || MacSetupArchive.TryGetPayload(file, out _);
     }
 
     internal static bool HasAuthenticodeTable(string path)
@@ -427,12 +437,24 @@ public static class BundleBuilder
         return TryGetCertificateOffset(file, out _);
     }
 
-    internal static Stream OpenPackageStream(string path)
+    internal static Stream OpenPackageStream(string path) => OpenPackageStream(path, out _);
+
+    internal static Stream OpenPackageStream(string path, out MacSetupArchive.Payload? macSetup)
     {
+        macSetup = null;
         var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         try
         {
-            if (!TryReadFooter(file, out var offset, out var length, out var digest)) { file.Position = 0; return file; }
+            if (!TryReadFooter(file, out var offset, out var length, out var digest))
+            {
+                if (MacSetupArchive.TryGetPayload(file, out var setup))
+                {
+                    macSetup = setup;
+                    return new BoundedReadStream(file, setup.Offset, setup.Length);
+                }
+                file.Position = 0;
+                return file;
+            }
             var bounded = new BoundedReadStream(file, offset, length);
             if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(bounded), digest))
                 throw new CryptographicException("Embedded package digest mismatch.");

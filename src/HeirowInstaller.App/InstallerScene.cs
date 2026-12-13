@@ -316,7 +316,7 @@ internal sealed partial class InstallerScene : Scene
 
     private void BrowsePackage()
     {
-        using var picker = new DesktopOpenFileDialog { Title = "Open a heirowInstaller package", Filter = "heirowInstaller packages|*.hinst;*.exe|All files|*.*", CheckFileExists = true };
+        using var picker = new DesktopOpenFileDialog { Title = "Open a heirowInstaller package", Filter = "heirowInstaller packages|*.hinst;*.exe;*.run;*.app.tar|All files|*.*", CheckFileExists = true };
         if (picker.ShowDialog() == PickerResult.OK) _ = Controller.OpenPackageAsync(picker.FileName);
     }
 

@@ -6,9 +6,10 @@ namespace HeirowInstaller.Core;
 // https://github.com/dotnet/runtime/tree/main/src/native/corehost/apphost/static
 internal static class NativeRuntimeExports
 {
-    internal static bool ContainsRuntimeContract(string path)
+    internal static bool ContainsRuntimeContract(Stream stream)
     {
-        using var stream = File.OpenRead(path); using var reader = new BinaryReader(stream);
+        stream.Position = 0;
+        using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
         if (stream.Length < 64) return false;
         return reader.ReadUInt32() switch { 0x464c457f => Elf(stream, reader), 0xfeedfacf => Mach(stream, reader), _ => false };
     }

@@ -112,33 +112,60 @@ signed updates, and uninstall. Close the DAW before maintenance and rescan its
 VST3 folders after installation. Use the installed desktop application's package
 picker or the CLI to open the signed package. Package signing verifies delivery
 through heirowInstaller. Complete any Developer ID signing and notarization for
-the macOS plug-in before packaging.
+the macOS plug-in before packaging it.
 
-## Build setup archives
+## Build native setups
 
-Run PowerShell 7 on the target operating system:
+Use a matching self-contained heirowInstaller launcher. The build computer can
+run a different OS or architecture from the launcher and application:
+
+```sh
+heirowInstaller.Cli build installer.json --source ./publish/linux-x64 \
+  --runtime linux-x64 --launcher ./launchers/linux-x64/heirowInstaller \
+  --output ./dist/Example-Setup-linux-x64.run
+heirowInstaller.Cli build installer.json --source ./publish/osx-arm64 \
+  --runtime osx-arm64 --launcher ./launchers/osx-arm64/heirowInstaller \
+  --output ./dist/Example-Setup-osx-arm64.app.tar
+```
+
+Use `bundle <package.hinst> --launcher <path> --output <setup>` to wrap an
+existing package with an exact `targetRuntime`. This preserves the signed update
+package bytes. For a signed plug-in package, use `pack-vst3` and then `bundle`.
+Run `verify <setup> --require-signature --trust-key <publisher-hash>` to check
+the embedded payload against the expected publisher.
+
+In the desktop workspace, choose a manifest with `targetRuntime` and use
+**Launcher** to select the executable for a different target. The CLI also
+looks for launchers under `launchers/<runtime>/` beside the builder. To publish
+a launcher from source, use `dotnet publish src/HeirowInstaller.App -c Release
+-r <runtime> --self-contained true -p:PublishSingleFile=true
+-p:IncludeNativeLibrariesForSelfExtract=true -p:IncludeAllContentForSelfExtract=true
+-p:EnableCompressionInSingleFile=true`.
+
+Linux recipients mark the downloaded `.run` executable with `chmod +x` and run
+it. macOS recipients extract `.app.tar` and open the enclosed Setup app. The
+Mac package stores the application payload inside the app's Resources folder,
+which preserves the Mach-O executable layout. For distribution with Apple
+Gatekeeper, build the app on macOS with `--macos-signing-identity` and complete
+Apple notarization for the final app. Without an identity, a native macOS
+build uses an ad-hoc signature.
+
+To build a setup for heirowInstaller itself, run PowerShell 7 on the
+target OS:
 
 ```sh
 pwsh -File scripts/Build-Portable.ps1 -Runtime linux-x64
 pwsh -File scripts/Build-Portable.ps1 -Runtime osx-arm64
 ```
 
-Each build produces a self-contained setup archive, a platform-specific `.hinst`,
-and SHA-256 sums under `artifacts/portable/<version>/<rid>`. Linux starts
-`heirowInstaller-Setup`; macOS starts `heirowInstaller Setup.app`. The setup loads
-`Application.hinst` beside the Linux host or in the Mac bundle's Resources folder.
-The Mac app receives an ad-hoc signature; Developer ID signing and notarization
-for distribution require the publisher's Apple identity and a separate release.
-Do not append `.hinst` data to a signed Mach-O executable.
+Each build produces a native setup, a separate `.hinst` for update publishing,
+and SHA-256 sums under `artifacts/portable/<version>/<rid>`.
 
 The [Portable installer workflow](https://github.com/hheiroww/heirowInstaller/actions/workflows/portable.yml)
-provides setup archives with checksums for Linux x64 and ARM64, Intel Macs, and
+provides native setups with checksums for Linux x64 and ARM64, Intel Macs, and
 Apple Silicon Macs after the corresponding native setup checks pass.
 
-For application installers, `pack` creates portable `.hinst` files on any host.
-Linux also supports `build --runtime linux-x64 ... --output Example-Setup.run`
-with a matching self-contained Linux launcher. macOS uses the separate-payload
-bundle layout above. `scripts/Build.ps1` remains the Windows signed release path.
+`scripts/Build.ps1` remains the Windows signed release path.
 
 ## Updates and platform boundaries
 

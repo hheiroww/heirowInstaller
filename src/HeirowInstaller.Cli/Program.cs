@@ -13,18 +13,18 @@ heirowInstaller — cross-platform installation and publishing
 
   pack <manifest.json> --source <directory> --output <package.hinst> [--sign-key <private.pem>]
   pack-vst3 <manifest.json> --source <bundle.vst3> --output <package.hinst> --sign-key <private.pem>
-  bundle <package.hinst> --launcher <single-file.exe> --output <setup.exe>
+  bundle <package.hinst> --launcher <self-contained-launcher> --output <setup.exe|setup.run|setup.app.tar>
   bind-bootstrap <descriptor.json> --launcher <generic-native.exe> --output <setup.exe> --sign-key <pem>
   inspect-bootstrap <setup.exe> [--trust-key <sha256>]
   inspect-execution-level <windows.exe>
-  build <manifest.json> --source <directory>|--project <application.csproj> --output <setup.exe>
-    [--launcher <published-heirowInstaller.exe>] [--updater <published-heirowUpdater.exe>] [--sign-key <pem>]
+  build <manifest.json> --source <directory>|--project <application.csproj> --output <setup.exe|setup.run|setup.app.tar>
+    [--runtime <rid>] [--launcher <self-contained-launcher>] [--updater <self-contained-updater>] [--sign-key <pem>]
   sign <setup.exe|application.dll|package.msi> [Windows signing options]
   signing-check [Windows signing options]
   verify-windows-signature <file.exe|file.dll|file.msi>
   compile <source.wxs|project.wixproj> --output <package.msi|module.msm|patch.msp|bundle.exe>
     [--wix <wix.exe>] [--msbuild <MSBuild.exe>] [--extension <id-or-dll>] [--compiler-arg <argument>]
-  inspect <package.hinst|setup.exe>
+  inspect <package.hinst|setup.exe|setup.run|setup.app.tar>
   build-update <new-signed-package> --base <old-signed-package> --output <update.hupd> --sign-key <pem>
   inspect-update|verify-update <update.hupd> [--trust-key <sha256>]
   verify <package> [--trust-key <public-key-sha256>] [--require-signature]
@@ -55,6 +55,7 @@ Windows signing for build, bundle, and sign (separate from --sign-key):
     --timestamp-url <url>. Tools are discovered automatically when installed.
 Microsoft signing uses your existing Azure login or environment credentials; setup and service fees apply.
 signing-check checks settings and local prerequisites without sending a signing request.
+On macOS, use --macos-signing-identity <Developer ID Application identity> with build or bundle to sign the .app.
 
 Maintenance options: --silent, --no-launch, --launch, --log <path>, --state-root <directory>,
   --allow-downgrade, --no-register, --trust-key <sha256>, --require-signature.
@@ -88,6 +89,9 @@ All machine-scope work requires an elevated process. Commands return 0 on succes
             var windowsSigning = WindowsSigningOptions(parsed);
             if (windowsSigning is not null && command.ToLowerInvariant() is not ("build" or "bundle" or "sign" or "signing-check"))
                 throw new ArgumentException("Windows signing options apply to build, bundle, sign, or signing-check. A .hinst package uses --sign-key instead.");
+            var macOSSigningIdentity = parsed.Get("macos-signing-identity");
+            if (macOSSigningIdentity is not null && command.ToLowerInvariant() is not ("build" or "bundle"))
+                throw new ArgumentException("--macos-signing-identity applies to build or bundle.");
             var options = Options(parsed);
             var progress = new InlineProgress(value =>
             {
@@ -128,9 +132,17 @@ All machine-scope work requires an elevated process. Commands return 0 on succes
                 }
                 case "bundle":
                 {
-                    var signature = await BundleAsync(parsed.Require("launcher"), Subject(), parsed.Require("output"), windowsSigning, progress, cancellation.Token);
-                    Print(new { output = Path.GetFullPath(parsed.Require("output")), sha256 = PackageSafety.HashFile(parsed.Require("output")),
-                        size = new FileInfo(parsed.Require("output")).Length, windowsSignature = signature }); break;
+                    var output = parsed.Require("output");
+                    var launcher = parsed.Require("launcher");
+                    WindowsCodeSigningResult? signature = null;
+                    if (output.EndsWith(".run", StringComparison.OrdinalIgnoreCase) || output.EndsWith(".app.tar", StringComparison.OrdinalIgnoreCase) || macOSSigningIdentity is not null)
+                    {
+                        if (windowsSigning is { Provider: not "none" }) throw new ArgumentException("Windows signing applies only to Windows installers.");
+                        await StandaloneInstallerBuilder.BundlePortableAsync(launcher, Subject(), output, macOSSigningIdentity, cancellation.Token);
+                    }
+                    else signature = await BundleAsync(launcher, Subject(), output, windowsSigning, progress, cancellation.Token);
+                    Print(new { output = Path.GetFullPath(output), sha256 = PackageSafety.HashFile(output),
+                        size = new FileInfo(output).Length, windowsSignature = signature }); break;
                 }
                 case "sign":
                 {
@@ -147,6 +159,7 @@ All machine-scope work requires an elevated process. Commands return 0 on succes
                         SourceDirectory = parsed.Get("source"), ApplicationProjectPath = parsed.Get("project"), LauncherPath = parsed.Get("launcher"),
                         SigningKeyPath = parsed.Get("sign-key"), UpdateCompanionExecutablePath = parsed.Get("updater"),
                         WindowsCodeSigning = windowsSigning,
+                        MacOSSigningIdentity = macOSSigningIdentity,
                         LegalDocuments = (await CreationOptionsAsync(parsed, Subject(), cancellation.Token)).LegalDocuments,
                         UpdaterDefaultSelected = parsed.Has("updater-default") ? true : null,
                         Configuration = parsed.Get("configuration") ?? "Release", Runtime = parsed.Get("runtime") ?? InstallerPlatform.RuntimeIdentifier, Framework = parsed.Get("framework")
@@ -427,7 +440,7 @@ All machine-scope work requires an elevated process. Commands return 0 on succes
         {
             var flags = new HashSet<string>(["help", "silent", "launch", "no-launch", "no-register", "allow-downgrade", "isolated", "require-signature", "allow-loopback", "json", "skip-restore", "updater-default", "github-oidc", "wait-for-activation", "sealed-delivery", "protected-preparation", "autofill-legal", "machine-certificate-store"], StringComparer.OrdinalIgnoreCase);
             var values = new HashSet<string>(["source", "output", "sign-key", "launcher", "trust-key", "target", "state-root", "features", "scope", "log", "feed", "download-directory", "id", "name", "version", "publisher", "token-env", "cookie-env", "credential-origin", "install-args", "silent-install-args", "directory-argument", "repair-args", "uninstall-args", "uninstall-executable", "wait-for-pid", "project", "updater", "configuration", "runtime", "framework", "wix", "msbuild", "arch", "base", "resume-upload", "legal-documents", "privacy-policy-file", "terms-and-conditions-file", "privacy-policy-url", "terms-and-conditions-url"], StringComparer.OrdinalIgnoreCase);
-            foreach (var name in new[] { "windows-signing", "certificate-thumbprint", "signtool", "artifact-signing-dlib", "artifact-endpoint", "artifact-account", "artifact-profile", "timestamp-url" }) values.Add(name);
+            foreach (var name in new[] { "windows-signing", "certificate-thumbprint", "signtool", "artifact-signing-dlib", "artifact-endpoint", "artifact-account", "artifact-profile", "timestamp-url", "macos-signing-identity" }) values.Add(name);
             var repeated = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase) { ["compiler-arg"] = CompilerArguments, ["extension"] = Extensions,
                 ["define"] = Defines, ["source-file"] = SourceFiles, ["bind-path"] = BindPaths, ["include"] = IncludeDirectories, ["localization"] = LocalizationFiles };
             for (var i = 0; i < args.Length; i++)

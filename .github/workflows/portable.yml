@@ -46,7 +46,7 @@ jobs:
       - name: Linux desktop dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libopenal1 zenity mesa-utils
-      - name: Build the native setup archive
+      - name: Build the native installer
         shell: pwsh
         run: ./scripts/Build-Portable.ps1 -Runtime ${{ matrix.runtime }} -OutputDirectory artifacts/portable/ci/${{ matrix.runtime }} -SkipTests
       - name: Verify the pooled native updater
@@ -59,11 +59,26 @@ jobs:
       - name: Install and remove through the published setup host
         shell: pwsh
         run: |
-          $distribution = Get-ChildItem -Path 'artifacts/portable/ci/${{ matrix.runtime }}/.build/*/heirowInstaller-*' -Directory | Select-Object -First 1
-          $setup = if ($IsMacOS) { Join-Path $distribution.FullName 'heirowInstaller Setup.app/Contents/MacOS/heirowInstaller' } else { Join-Path $distribution.FullName 'heirowInstaller-Setup' }
+          $directory = 'artifacts/portable/ci/${{ matrix.runtime }}'
+          $fixture = New-Item -ItemType Directory -Path 'artifacts/portable/standalone'
+          if ($IsMacOS) {
+              $archive = Get-ChildItem -LiteralPath $directory -Filter '*.app.tar' -File
+              & tar -xf $archive.FullName -C $fixture.FullName
+              if ($LASTEXITCODE -ne 0) { throw 'The installer application could not be extracted.' }
+              $app = Get-ChildItem -LiteralPath $fixture.FullName -Filter '*.app' -Directory
+              & /usr/bin/codesign --verify --strict $app.FullName
+              if ($LASTEXITCODE -ne 0) { throw 'The macOS setup app signature did not verify.' }
+              $setup = Join-Path $app.FullName 'Contents/MacOS/heirowInstaller'
+          } else {
+              $artifact = Get-ChildItem -LiteralPath $directory -Filter '*.run' -File
+              if (!([IO.File]::GetUnixFileMode($artifact.FullName) -band [IO.UnixFileMode]::UserExecute)) { throw 'The local Linux setup is missing its executable bit.' }
+              $setup = (Copy-Item -LiteralPath $artifact.FullName -Destination $fixture.FullName -PassThru).FullName
+              & chmod +x $setup
+              if ($LASTEXITCODE -ne 0) { throw 'The Linux installer could not be marked executable.' }
+          }
           $options = @('--silent','--isolated','--state-root','artifacts/portable/setup-state','--target','artifacts/portable/setup-installed','--no-register')
           & $setup @options
-          if ($LASTEXITCODE -ne 0) { throw 'The native setup host failed to install its separate payload.' }
+          if ($LASTEXITCODE -ne 0) { throw 'The native setup host failed to install its embedded payload.' }
           & $setup uninstall heirowinstaller @options
           if ($LASTEXITCODE -ne 0) { throw 'The native setup host failed to remove its owned installation.' }
       - name: Render the Linux desktop
@@ -74,12 +89,13 @@ jobs:
       - name: Render the macOS desktop
         if: runner.os == 'macOS'
         run: dotnet run --project src/HeirowInstaller.App -c Release -- --isolated --state-root artifacts/portable/smoke-state --target artifacts/portable/installed --render-smoke artifacts/portable/desktop.png
-      - name: Retain the validated native setup archive
+      - name: Retain the validated native installer
         uses: actions/upload-artifact@v4
         with:
           name: heirowInstaller-${{ matrix.runtime }}
           path: |
-            artifacts/portable/ci/${{ matrix.runtime }}/heirowInstaller-*.tar.gz
+            artifacts/portable/ci/${{ matrix.runtime }}/heirowInstaller-*.run
+            artifacts/portable/ci/${{ matrix.runtime }}/heirowInstaller-*.app.tar
             artifacts/portable/ci/${{ matrix.runtime }}/heirowInstaller-*.hinst
             artifacts/portable/ci/${{ matrix.runtime }}/SHA256SUMS.txt
           if-no-files-found: error
