@@ -35,6 +35,23 @@ public static class MachineStateSecurity
     /// <summary>Read-only validation. Missing state is not created; unsafe existing state is never repaired automatically.</summary>
     public static void ValidateExistingRoot(string path) { using var lease = Acquire(path, create: false); }
 
+    /// <summary>Never bootstrap machine state as a side effect of a failed worker handshake.</summary>
+    public static void RecordWorkerFailure(Exception error)
+    {
+        var root = InstallerEngine.DefaultStateRoot("machine");
+        using var lease = Acquire(root, create: false);
+        if (!lease.RootExists) return;
+        EnsureTrustedMutationToken();
+        var directory = Path.Combine(root, ".worker-errors");
+        Directory.CreateDirectory(directory);
+        using var guard = OpenMetadata(directory, FileShare.Read);
+        if (!HasTrustedOwnershipAndPermissions(ReadDescriptor(guard, directory), requireProtectedDacl: false))
+            throw Failure(directory, "the worker diagnostic directory is not protected");
+        using var writer = new StreamWriter(new FileStream(Path.Combine(directory, Guid.NewGuid().ToString("N") + ".log"),
+            FileMode.CreateNew, FileAccess.Write, FileShare.None));
+        writer.Write(error);
+    }
+
     /// <summary>Validates one selected immutable package beneath a guarded shared namespace, without scanning unrelated packages.</summary>
     public static void ValidateProtectedTreeUnderRoot(string root, string directory)
     {
@@ -84,11 +101,48 @@ public static class MachineStateSecurity
                         throw Failure(node, "the custom state parent must already exist with a secure administrator-owned ACL");
                     CreateProtectedDirectory(node);
                 }
-                var handle = OpenMetadata(node, node.Equals(path, StringComparison.OrdinalIgnoreCase) ? FileShare.Read : FileShare.Read | FileShare.Write);
+                var isRoot = node.Equals(path, StringComparison.OrdinalIgnoreCase);
+                var isContainer = path.Equals(defaultRoot, StringComparison.OrdinalIgnoreCase) && node.Equals(ownContainer, StringComparison.OrdinalIgnoreCase);
+                var handle = OpenMetadata(node, isRoot || isContainer ? FileShare.Read : FileShare.Read | FileShare.Write);
                 lease.Add(handle);
                 var descriptor = ReadDescriptor(handle, node);
-                if (node.Equals(path, StringComparison.OrdinalIgnoreCase))
+                if (isContainer && HasInheritedProgramDataAccess(descriptor))
                 {
+                    // Older workers could create the parent and state with the ordinary
+                    // ProgramData ACL. Users can add siblings but cannot replace a
+                    // protected child. Never accept that ACL on any actual state.
+                    if (create)
+                    {
+                        EnsureTrustedMutationToken();
+                        using var checkedState = Acquire(path, create: false);
+                        // Work on the exact guarded directory only. Do not propagate
+                        // a replacement ACL into legacy files or unrelated siblings.
+                        using var writable = OpenMetadata(node, FileShare.Read, writeDacl: true);
+                        if (!HasInheritedProgramDataAccess(ReadDescriptor(writable, node)) ||
+                            !SetKernelObjectSecurity(writable, 0x80000004, ProtectedDescriptor()))
+                            throw Failure(node, "could not protect the legacy installer directory");
+                        if (!HasTrustedOwnershipAndPermissions(ReadDescriptor(handle, node)))
+                            throw Failure(node, "could not verify the protected installer directory");
+                    }
+                    continue;
+                }
+                if (isRoot)
+                {
+                    if (path.Equals(defaultRoot, StringComparison.OrdinalIgnoreCase) &&
+                        HasInheritedProgramDataAccess(descriptor) && OnlyWorkerDiagnostics(node))
+                    {
+                        // No receipts or maintenance data exist. Discovery must remain
+                        // read-only. Preserve the entire old tree outside the new root
+                        // on first elevated use, without inheriting or trusting any bytes.
+                        if (!create) return lease;
+                        EnsureTrustedMutationToken();
+                        handle.Dispose();
+                        Directory.Move(node, Path.Combine(ownContainer, ".preserved-worker-errors-" + Guid.NewGuid().ToString("N")));
+                        CreateProtectedDirectory(node);
+                        handle = OpenMetadata(node, FileShare.Read);
+                        lease.Add(handle);
+                        descriptor = ReadDescriptor(handle, node);
+                    }
                     if (!HasTrustedOwnershipAndPermissions(descriptor)) throw Failure(node, "state must have an administrator or SYSTEM owner, a protected DACL, and no other write access");
                     lease.RootExists = true;
                 }
@@ -108,6 +162,43 @@ public static class MachineStateSecurity
             return lease;
         }
         catch { lease.Dispose(); throw; }
+    }
+
+    // Only the default installer container can be a legacy ProgramData child.
+    // A user-created folder, custom write ACE or grant to delete children never qualifies.
+    internal static bool HasInheritedProgramDataAccess(DirectorySecurity security)
+    {
+        var raw = new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0);
+        if (!IsPrivileged(raw.Owner) || raw.DiscretionaryAcl is null || security.AreAccessRulesProtected) return false;
+        var found = false;
+        foreach (GenericAce ace in raw.DiscretionaryAcl)
+        {
+            if (ace is not CommonAce { AceQualifier: AceQualifier.AccessAllowed, IsInherited: true, IsCallback: false } rule) return false;
+            if (IsPrivileged(rule.SecurityIdentifier) || (rule.AceFlags & AceFlags.InheritOnly) != 0) continue;
+            var mutation = rule.AccessMask & ((int)MutationRights | 0x50000000);
+            if (mutation == 0) continue;
+            if (!rule.SecurityIdentifier.Equals(Users) || mutation != (int)FileSystemRights.Write ||
+                rule.InheritanceFlags != InheritanceFlags.ContainerInherit) return false;
+            found = true;
+        }
+        return found;
+    }
+
+    private static bool OnlyWorkerDiagnostics(string root)
+    {
+        foreach (var child in Directory.EnumerateFileSystemEntries(root))
+        {
+            if (Path.GetFileName(child) != ".worker-errors") return false;
+            using var guard = OpenMetadata(child, FileShare.Read);
+            if (!HasInheritedProgramDataAccess(ReadDescriptor(guard, child)) || !Directory.Exists(child)) return false;
+            foreach (var file in Directory.EnumerateFileSystemEntries(child))
+            {
+                if (Path.GetExtension(file) != ".log" || !Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out _)) return false;
+                using var log = OpenMetadata(file, FileShare.Read);
+                if (!HasTrustedOwnershipAndPermissions(ReadDescriptor(log, file), requireProtectedDacl: false) || !File.Exists(file)) return false;
+            }
+        }
+        return true;
     }
 
     private static void ValidateContents(string root)
@@ -148,7 +239,7 @@ public static class MachineStateSecurity
         if (!IsPrivileged(identity.Owner)) throw new UnauthorizedAccessException("The elevated process must use Administrators or SYSTEM as its default object owner for machine installer state.");
     }
 
-    private static void CreateProtectedDirectory(string path)
+    private static byte[] ProtectedDescriptor()
     {
         var security = new DirectorySecurity();
         security.SetOwner(Administrators);
@@ -157,7 +248,12 @@ public static class MachineStateSecurity
         security.AddAccessRule(new(Administrators, FileSystemRights.FullControl, inheritance, PropagationFlags.None, AccessControlType.Allow));
         security.AddAccessRule(new(SystemAccount, FileSystemRights.FullControl, inheritance, PropagationFlags.None, AccessControlType.Allow));
         security.AddAccessRule(new(Users, FileSystemRights.ReadAndExecute | FileSystemRights.Synchronize, inheritance, PropagationFlags.None, AccessControlType.Allow));
-        var bytes = security.GetSecurityDescriptorBinaryForm();
+        return security.GetSecurityDescriptorBinaryForm();
+    }
+
+    private static void CreateProtectedDirectory(string path)
+    {
+        var bytes = ProtectedDescriptor();
         var pointer = Marshal.AllocHGlobal(bytes.Length);
         try
         {
@@ -173,7 +269,7 @@ public static class MachineStateSecurity
         finally { Marshal.FreeHGlobal(pointer); }
     }
 
-    private static SafeFileHandle OpenMetadata(string path, FileShare share)
+    private static SafeFileHandle OpenMetadata(string path, FileShare share, bool writeDacl = false)
     {
         // Managed enumeration supports long paths even when the native apphost
         // has no longPathAware manifest. Keep the subsequent Win32 ACL check
@@ -181,7 +277,7 @@ public static class MachineStateSecurity
         var full = Path.GetFullPath(path);
         var native = full.StartsWith(@"\\?\", StringComparison.Ordinal) ? full
             : full.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + full[2..] : @"\\?\" + full;
-        var handle = CreateFile(native, 0x00020080, share, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
+        var handle = CreateFile(native, writeDacl ? 0x00060080u : 0x00020080u, share, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
         if (handle.IsInvalid) { var error = Marshal.GetLastWin32Error(); handle.Dispose(); throw new Win32Exception(error, "Could not guard machine installer state metadata."); }
         return handle;
     }
@@ -222,5 +318,6 @@ public static class MachineStateSecurity
     [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation information);
     [DllImport("advapi32.dll")] private static extern uint GetSecurityInfo(SafeFileHandle handle, uint objectType, uint information, out IntPtr owner, out IntPtr group, out IntPtr dacl, out IntPtr sacl, out IntPtr descriptor);
     [DllImport("advapi32.dll")] private static extern uint GetSecurityDescriptorLength(IntPtr descriptor);
+    [DllImport("advapi32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetKernelObjectSecurity(SafeFileHandle handle, uint information, byte[] descriptor);
     [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr pointer);
 }

@@ -633,6 +633,17 @@ internal sealed partial class AcceptanceSuite
         True(!MachineStateSecurity.HasTrustedOwnershipAndPermissions(Descriptor("O:BAG:BAD:NO_ACCESS_CONTROL")));
         using var identity = WindowsIdentity.GetCurrent();
         True(!MachineStateSecurity.HasTrustedOwnershipAndPermissions(Descriptor("O:" + identity.User!.Value + "G:BAD:P" + secureRules)));
+        const string inherited = "(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;0x1200a9;;;BU)(A;CIID;0x116;;;BU)";
+        bool Legacy(string sddl) => MachineStateSecurity.HasInheritedProgramDataAccess(Descriptor(sddl));
+        True(Legacy("O:BAG:BAD:AI" + inherited));
+        True(Legacy("O:SYG:SYD:AI" + inherited));
+        True(!MachineStateSecurity.HasTrustedOwnershipAndPermissions(Descriptor("O:BAG:BAD:AI" + inherited), false));
+        True(!Legacy("O:" + identity.User.Value + "G:BAD:AI" + inherited));
+        True(!Legacy("O:BAG:BAD:PAI" + inherited));
+        True(!Legacy("O:BAG:BAD:AI" + inherited.Replace("CIID;0x116", "CI;0x116")));
+        True(!Legacy("O:BAG:BAD:AI" + inherited.Replace("0x116;;;BU", "0x116;;;WD")));
+        foreach (var grant in new[] { "DC", "SD", "WD", "WO", "GA", "GW", "0x40" })
+            True(!Legacy("O:BAG:BAD:AI" + inherited + "(A;CIID;" + grant + ";;;WD)"));
         var fixture = new DirectoryInfo(Path.Combine(area, "untrusted-state")); fixture.Create();
         var sections = AccessControlSections.Access | AccessControlSections.Owner | AccessControlSections.Group;
         var before = fixture.GetAccessControl(sections).GetSecurityDescriptorSddlForm(sections);
