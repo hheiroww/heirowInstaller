@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using HeirowInstaller.Core;
+using HeirowInstaller.Desktop;
 using HeirowInstaller.Publishing;
 using HeirowUpdater.SocketJack;
 
@@ -77,10 +78,26 @@ internal static class ApplicationCommands
             },
             RunningApplicationsPrompt = (request, cancellation) => NativeUpdatePrompt.ShowRunningApplicationsAsync(request, configuration, configurationPath, cancellation)
         };
+        async Task<ApplicationUpdateChoice> ConfirmUpdateAsync(ApplicationUpdatePrompt context, CancellationToken cancellation)
+        {
+            // Scope the approval to processes that predate the warning. Never pass it
+            // through the command line or the staged helper to a later process scan.
+            var shownAt = DateTime.UtcNow.Ticks;
+            var choice = await NativeUpdatePrompt.ShowAsync(context, PromptChoice(), capture, promptReport, cancellation, configurationPath);
+            if (choice == ApplicationUpdateChoice.UpdateNow && OperatingSystem.IsWindows() &&
+                !options.NoPrompt && !args.Has("silent") && !configuration.Isolated && context.ApplicationRunning)
+            {
+                var target = RunningApplicationTarget.FromConfiguration(context.Application)
+                    .WithWaitOnlyExecutables(ApplicationHostRegistry.Paths(context.Application)
+                        .Concat(context.HostExecutable is { } host ? [host] : []));
+                await RunningApplications.EnsureClosedAsync(target,
+                    ReviewedApplicationClosure.Once(target, shownAt, options.RunningApplicationsPrompt!), cancellation);
+            }
+            return choice;
+        }
         try
         {
-            using var result = await ApplicationUpdater.RunAsync(configurationPath, pid, ticks, manual, options,
-                (context, cancellation) => NativeUpdatePrompt.ShowAsync(context, PromptChoice(), capture, promptReport, cancellation, configurationPath), token);
+            using var result = await ApplicationUpdater.RunAsync(configurationPath, pid, ticks, manual, options, ConfirmUpdateAsync, token);
             if (result.Status == "manual-requested") NativeManualUpdateFeedback.TryActivateExisting(configuration, result.ManualRequestId);
             if (result.Handoff is not null)
             {

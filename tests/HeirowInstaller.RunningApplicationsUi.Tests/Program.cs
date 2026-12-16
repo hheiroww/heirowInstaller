@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Reflection;
 using HeirowInstaller.Core;
+using HeirowInstaller.Desktop;
 
 namespace HeirowInstaller.App;
 
@@ -17,6 +18,7 @@ internal static class Program
         var manual = new RunningApplication(102, 654321, @"C:\Fixture\Host.exe", "Manual host", @"C:\Fixture\Plugin.dll", "plugin-host", true);
         RunningApplicationsRequest Request(params RunningApplication[] apps) => new("fixture.app", "Fixture app", "install", apps, false, "Fixture request");
 
+        await TestReviewedClosure(application, manual);
         var first = controller.PromptAsync(Request(application, manual), cancellation.Token);
         await game.OnUiAsync(() =>
         {
@@ -346,6 +348,42 @@ internal static class Program
             }
             catch (IOException) when (!canceled) { assertions++; }
         }
+    }
+
+    private static async Task TestReviewedClosure(RunningApplication app, RunningApplication manual)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "heirow-review-tests", "fixture");
+        var image = Path.Combine(folder, "App.exe");
+        app = app with { ExecutablePath = image, AffectedPath = image, ProcessId = Environment.ProcessId + 1 };
+        var target = RunningApplicationTarget.FromManifest(new PackageManifest
+            { Id = "fixture.app", Name = "Fixture app", EntryPoint = "App.exe" }, folder);
+        static Task<RunningApplicationsChoice> Fallback(RunningApplicationsRequest _, CancellationToken __) =>
+            Task.FromResult(RunningApplicationsChoice.CheckAgain);
+        var request = new RunningApplicationsRequest(target.ProductId, target.ProductName, "install", [app], false, "")
+            { GuardId = Guid.NewGuid().ToString("N") };
+        var prompt = ReviewedApplicationClosure.Once(target, app.StartTimeUtcTicks, Fallback);
+        Check(await prompt(request, default) == RunningApplicationsChoice.ForceCloseListedApps, "review applies to an existing product app");
+        Check(await prompt(request with { GuardId = Guid.NewGuid().ToString("N") }, default) == RunningApplicationsChoice.CheckAgain,
+            "a later process guard cannot reuse the same confirmation");
+        var update = RunningApplicationTarget.FromConfiguration(new UpdateCompanionConfiguration
+            { ProductId = target.ProductId, Name = target.ProductName, InstallDirectory = folder, EntryPoint = "App.exe" });
+        Check(await ReviewedApplicationClosure.Once(update, app.StartTimeUtcTicks, Fallback)(
+            request with { Operation = "update", Applications = [app, manual] }, default) == RunningApplicationsChoice.ForceCloseListedApps,
+            "an update immediately closes eligible apps while manual hosts retain their separate guard");
+        foreach (var other in new[] {
+            request with { IsRetry = true }, request with { InspectionTimedOut = true }, request with { Completed = true },
+            request with { GuardId = "" }, request with { Operation = "repair" }, request with { ProductId = "other.app" },
+            request with { Applications = [manual] }, request with { Applications = [app with { Kind = "plugin-host" }] },
+            request with { Applications = [app with { StartTimeUtcTicks = app.StartTimeUtcTicks + 1 }] },
+            request with { Applications = [app with { AffectedPath = "other" }] },
+            request with { Applications = [app with { ProcessId = Environment.ProcessId }] },
+            request with { Applications = [app with { ExecutablePath = "other", AffectedPath = "other" }] }
+        })
+            Check(await ReviewedApplicationClosure.Once(target, app.StartTimeUtcTicks, Fallback)(other, default) ==
+                RunningApplicationsChoice.CheckAgain, "unreviewed requests retain the ordinary prompt");
+        foreach (var guarded in new[] { target.WithWaitOnlyExecutables([image]), target.WithWaitOnlyProcesses([app]) })
+            Check(await ReviewedApplicationClosure.Once(guarded, app.StartTimeUtcTicks, Fallback)(request, default) ==
+                RunningApplicationsChoice.CheckAgain, "wait-only dependencies cannot be closed by review");
     }
 
     private static void Check(bool condition, string message)

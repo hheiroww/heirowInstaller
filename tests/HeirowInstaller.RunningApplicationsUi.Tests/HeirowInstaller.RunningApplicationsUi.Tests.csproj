@@ -8,5 +8,6 @@
     <ProjectReference Include="../../src/HeirowInstaller.Core/HeirowInstaller.Core.csproj" />
     <ProjectReference Include="../../src/HeirowInstaller.App/HeirowInstaller.App.csproj" />
     <Compile Include="../../src/HeirowInstaller.App/AppController.RunningApplications.cs" Link="Production/AppController.RunningApplications.cs" />
+    <Compile Include="../../src/Shared/ReviewedApplicationClosure.cs" Link="Production/ReviewedApplicationClosure.cs" />
   </ItemGroup>
 </Project>

@@ -186,7 +186,11 @@ public sealed partial class InstallerEngine
         var plan = Plan(package, options);
         if (plan.RequiresElevation && !IsElevated && !options.Isolated && !(plan.Scope == "user" && options.AdministratorRequirementsHandled))
             throw new UnauthorizedAccessException("This installation requires an elevated process. Run the installer as administrator.");
-        if (package.Manifest.SharedPackages?.Any(dependency => dependency.Feature is null || plan.Features.Contains(dependency.Feature, StringComparer.OrdinalIgnoreCase)) != true)
+        // An old MSI may own a Session 0 service. Defer that guard until
+        // we hold the product lock and can verify and stop the service.
+        var coordinatedMsi = package.Manifest.LegacyMsi is not null && plan.Scope == "machine" && !options.Isolated &&
+            InstalledServiceMaintenance.Applies(FindInstalled(plan.Manifest.Id, options, plan.Scope));
+        if (!coordinatedMsi && package.Manifest.SharedPackages?.Any(dependency => dependency.Feature is null || plan.Features.Contains(dependency.Feature, StringComparer.OrdinalIgnoreCase)) != true)
             await EnsureApplicationsClosedAsync(plan, options, "install", progress, cancellationToken);
         var root = GetStateRoot(options, plan.Scope);
         using var machineState = OperatingSystem.IsWindows() && plan.Scope == "machine" && !options.Isolated ? MachineStateSecurity.Acquire(root, create: true) : null;
@@ -219,15 +223,23 @@ public sealed partial class InstallerEngine
         using var externalMedia = package.Manifest.LegacyMsi is not null || package.Manifest.LegacyExecutable is not null
             ? new InstallTransaction(Path.Combine(txRoot, "external-media")) : null;
         var nativeCommitted = false;
+        await using var services = new InstalledServiceMaintenance();
         try
         {
             var extracted = Path.Combine(txRoot, "payload");
             await package.VerifyAsync(progress, cancellationToken);
+            if (coordinatedMsi && previous is not null)
+            {
+                // Stop the after-exit monitor before closing the foreground app.
+                if (!options.CompanionStopAlreadyHandled) await StopCompanionAsync(previous, cancellationToken);
+                await services.StopAsync(previous, progress, cancellationToken);
+                await EnsureApplicationsClosedAsync(plan, options, "install", progress, cancellationToken);
+            }
             await package.ExtractVerifiedAsync(extracted, null, progress, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             await EnsureApplicationsClosedAsync(plan, options, "install", progress, cancellationToken);
             if (migration is not null) await migration.ValidateWrapperBeforeStopAsync(cancellationToken);
-            if (previous is not null && !options.CompanionStopAlreadyHandled) await StopCompanionAsync(previous, cancellationToken);
+            if (!coordinatedMsi && previous is not null && !options.CompanionStopAlreadyHandled) await StopCompanionAsync(previous, cancellationToken);
             if (migration is not null) await migration.RetireAsync(options, progress, cancellationToken);
             Log(options, $"Installing {package.Manifest.Id} {package.Manifest.Version} to {plan.InstallDirectory}");
             var product = new InstalledProduct
@@ -266,6 +278,7 @@ public sealed partial class InstallerEngine
                     throw new InvalidDataException("The authored MSI ProductCode does not match its verified original database.");
                 product.MsiProductCode = actualProductCode;
                 var exit = await WindowsIntegration.RunMsiAsync("install", msiFile, product.MsiProductCode, msi, plan, options, cancellationToken);
+                services.Complete();
                 reboot |= exit is 3010 or 1641;
                 externalMedia!.Commit();
                 cancellationToken = CancellationToken.None;
@@ -411,6 +424,8 @@ public sealed partial class InstallerEngine
             var previous = ReadReceipt(product.ReceiptPath, product.Scope, options.Isolated) ?? throw new InvalidDataException("Installation receipt is missing.");
             NativeMigrationSession.GuardMaintenance(previous);
             var plan = Plan(package, options);
+            await using var services = new InstalledServiceMaintenance();
+            await services.StopAsync(previous, progress, cancellationToken);
             await EnsureApplicationsClosedAsync(plan, options, "repair", progress, cancellationToken);
             using var transaction = new InstallTransaction(Path.Combine(root, ".transactions", Guid.NewGuid().ToString("N")));
             using var externalMedia = new InstallTransaction(Path.Combine(transaction.Root, "external-media"));
@@ -425,6 +440,7 @@ public sealed partial class InstallerEngine
                 ? await WindowsIntegration.RunMsiAsync("repair", ValidateMsiSourcePath(PackageSafety.UnderRoot(product.LegacySourceDirectory, package.Manifest.LegacyMsi!.PayloadPath)), product.MsiProductCode, package.Manifest.LegacyMsi,
                     plan, options, cancellationToken)
                 : await WindowsIntegration.RunExecutableAsync("repair", package.Manifest.LegacyExecutable!, product.LegacySourceDirectory, product.InstallDirectory, options, cancellationToken);
+            services.Complete();
             externalMedia.Commit();
             product.Features = plan.Features; product.Files = [];
             if (product.IsMsi && WindowsIntegration.GetMsiInstallLocation(product.MsiProductCode) is { } installedDirectory)
@@ -472,6 +488,8 @@ public sealed partial class InstallerEngine
         product = ReadReceipt(product.ReceiptPath, product.Scope, options.Isolated) ?? throw new InvalidDataException("Installation receipt is missing.");
         NativeMigrationSession.GuardMaintenance(product);
         await NativeMigrationSession.RetryCompletedCleanupAsync(product, nativeMigrationBackend, operationLock, progress, cancellationToken);
+        await using var services = new InstalledServiceMaintenance();
+        await services.StopAsync(product, progress, cancellationToken);
         using (var guardedPackage = PackageReader.Open(product.PackagePath))
         {
             guardedPackage.VerifySignature(product.PublisherKeySha256, product.PublisherKeySha256 is not null);
@@ -506,6 +524,7 @@ public sealed partial class InstallerEngine
             var exit = await WindowsIntegration.RunMsiAsync("uninstall", product.PackagePath, product.MsiProductCode, package.Manifest.LegacyMsi!,
                 new() { InstallDirectory = product.InstallDirectory, Scope = product.Scope, Features = product.Features,
                     UseOriginalInstallDirectory = product.UseOriginalInstallDirectory }, options, cancellationToken);
+            services.Complete();
             reboot = exit is 3010 or 1641;
         }
         else if (!product.IsMsi && !product.IsExecutable)

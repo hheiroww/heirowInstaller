@@ -1,4 +1,5 @@
 #if WINDOWS
+using HeirowInstaller.Desktop;
 using Drawing = System.Drawing;
 using Forms = System.Windows.Forms;
 
@@ -171,7 +172,10 @@ internal sealed partial class CpuInstallerForm
     {
         bool update = Controller.IsWebSetupFileUpdate;
         AddRow(page, Paragraph((update ? "Ready to update " : "Ready to install ") + Controller.SetupProductName, true));
-        AddRow(page, Paragraph(update ? "Setup uses your existing installation and feature choices." : "Changes begin only when you choose Install application."));
+        if (Controller.WarnBeforeClosing)
+            AddRow(page, Paragraph(ReviewedApplicationClosure.Warning + " " + ReviewedApplicationClosure.DataLoss, true));
+        else
+            AddRow(page, Paragraph(update ? "Setup uses your existing installation and feature choices." : "Changes begin only when you choose Install application."));
         if (update && Controller.Failed)
         {
             var error = Remember("setup.review.error", Paragraph(Controller.StatusDetail));
@@ -195,7 +199,7 @@ internal sealed partial class CpuInstallerForm
         var licensed = Controller.LicenseText is null || Controller.LicenseAccepted;
         if (stage == SetupStage.Review)
             ActionButton("setup.next", Controller.IsWebSetupFileUpdate ? "Install update" : "Install application",
-                () => _ = RunCommandAsync(Controller.InstallAsync), !Controller.Busy && licensed && Controller.Plan is not null, primary: true);
+                () => _ = RunCommandAsync(Controller.InstallReviewedAsync), !Controller.Busy && licensed && Controller.Plan is not null, primary: true);
         else
             ActionButton("setup.next", "Continue", () => _ = RunCommandAsync(Controller.NextStageAsync), !Controller.Busy && licensed, primary: true);
         if (stage > SetupStage.Package && !Controller.IsWebSetupFileUpdate && (!Controller.IsPreparedUpdate || Controller.LicenseText is not null))

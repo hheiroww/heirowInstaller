@@ -71,6 +71,7 @@ internal sealed partial class AcceptanceSuite
             ,("central updates use a newer saved session and cannot undo a sign-out", RememberedUpdaterAccountRaces)
             ,("both bootstrap languages launch the verified shared runtime with a pre-queued session capture and no inherited bearer", SharedBootstrapLanguages)
             ,("an exact updater dependency waits for one PID and never other apps sharing its image", ExactUpdaterDependencies)
+            ,("owned service maintenance restores only services stopped by a failed install", OwnedServiceMaintenance)
             ,("the shared native updater applies signed file data and rejects wrong root, digest, base and tampering before mutation", NativeIncrementalHandoff)
             ,("selected-file SDK negotiation and the real native helper apply sparse ZIPs without a full repair archive", NativeFileSelectionHandoff)
             ,("shared GUI maintenance pooling strips application overlays and reuses only verified immutable prefixes", SharedMaintenanceHosts)

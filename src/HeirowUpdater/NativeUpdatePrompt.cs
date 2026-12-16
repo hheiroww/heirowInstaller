@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using HeirowInstaller.Core;
+using HeirowInstaller.Desktop;
 using HeirowUpdater.SocketJack;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -363,7 +364,12 @@ internal static class NativeUpdatePrompt
             notes = Add(new Textbox(this) { Position = new(45, 268), Size = new(690, 89), Font = Font(10.5f), ForegroundColor = TextColor,
                 BackgroundColor = Surface, BorderThickness = 0, IsReadOnly = true, TextPadding = Vector2.Zero, AcceptsReturn = true, WrapText = true,
                 Text = game.Message, Padding = new Thickness(0) });
-            Label(failure ? "You can check again from the app when you are ready." : context.ApplicationRunning ? "If apps are open, you can close them or cancel before installation." : "The app is closed. Your download is verified before installation.", 32, 387, 710, 26, 9.5f, Muted);
+            if (!failure && OperatingSystem.IsWindows() && !context.Application.Isolated)
+            {
+                Label(ReviewedApplicationClosure.Warning, 32, 379, 716, 23, 9.5f, Orange);
+                Label(ReviewedApplicationClosure.DataLoss, 32, 401, 716, 23, 9.5f, Orange, true);
+            }
+            else Label(failure ? "You can check again from the app when you are ready." : context.ApplicationRunning ? "If apps are open, you can close them or cancel before installation." : "The app is closed. Your download is verified before installation.", 32, 387, 710, 26, 9.5f, Muted);
             if (!failure) Action("postpone", "Postpone 24 hours", 31, 435, 218, Muted, false, () => game.Choose(ApplicationUpdateChoice.Postpone));
             else if (game.DownloadPage is not null) Action("postpone", "Open download page  ↗", 31, 435, 270, Muted, false, game.OpenDownloadPage);
             Action("update", failure ? "Close" : "Update now  →", 514, 435, 235, failure ? Orange : Lime, true, () => game.Choose(ApplicationUpdateChoice.UpdateNow));

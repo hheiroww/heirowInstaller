@@ -9,7 +9,10 @@
     <Description>SocketJack-powered application update companion for heirowInstaller.</Description>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Shared/DesktopPlatform.cs" Link="DesktopPlatform.cs" /><ProjectReference Include="../HeirowUpdater.SocketJack/HeirowUpdater.SocketJack.csproj" /></ItemGroup>
+    <Compile Include="../Shared/DesktopPlatform.cs" Link="DesktopPlatform.cs" />
+    <Compile Include="../Shared/ReviewedApplicationClosure.cs" Link="ReviewedApplicationClosure.cs" />
+    <ProjectReference Include="../HeirowUpdater.SocketJack/HeirowUpdater.SocketJack.csproj" />
+  </ItemGroup>
   <ItemGroup><ProjectReference Include="../HeirowInstaller.Publishing/HeirowInstaller.Publishing.csproj" /></ItemGroup>
   <ItemGroup>
     <PackageReference Include="$(InstallerProjectZPackage)" Version="$(ProjectZPackageVersion)" Condition="'$(UseLocalProjectZ)' != 'true'" />

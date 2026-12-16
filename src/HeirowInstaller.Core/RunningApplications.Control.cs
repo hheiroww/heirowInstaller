@@ -24,7 +24,7 @@ public static partial class RunningApplications
         // the caller, while one shared read-only worker bounds abandoned native work.
         // No worker can send WM_CLOSE or terminate a process after its caller returns.
         var watch = Stopwatch.StartNew();
-        var key = string.Join('\n', new[] { target.InstallDirectory, target.ExecutablePath ?? "" }
+        var key = string.Join('\n', new[] { target.InstallDirectory, target.ExecutablePath ?? "", target.DeferredMachineMsi ?? "" }
             .Concat(target.AffectedResourceFiles).Concat(target.WaitOnlyExecutables).Concat(target.ExcludedExecutables)
             .Concat(target.OwnedApplicationImages).Concat(target.InspectionResourceFiles ?? ["<legacy-directory-discovery>"])
             .Concat(target.WaitOnlyProcesses.Select(p => $"{p.ProcessId}:{p.StartTimeUtcTicks}:{p.ExecutablePath}")));
@@ -53,7 +53,7 @@ public static partial class RunningApplications
         }
     }
 
-    private static bool TryReadProcessImage(int processId, out string image, out long startTicks)
+    internal static bool TryReadProcessImage(int processId, out string image, out long startTicks)
     {
         image = "";
         startTicks = 0;

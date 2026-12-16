@@ -40,6 +40,48 @@ internal sealed partial class AcceptanceSuite
             Equal(0, (await RunningApplications.InspectAsync(stale)).Count);
             File.WriteAllText(Path.Combine(processes[0].Root, "exit.flag"), "exit"); await first.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
             Equal(0, (await RunningApplications.InspectAsync(target)).Count); True(!second.HasExited);
+
+            // Closing a machine installation under the original user must not need
+            // write access to an idle updater, even with a same-named app elsewhere.
+            var profile = new UpdateCompanionConfiguration
+            {
+                ProductId = manifest.Id, InstallDirectory = root, Scope = "machine",
+                Isolated = true, StateRoot = Path.Combine(area, "state")
+            };
+            var local = Path.Combine(root, "heirowUpdater.exe");
+            var alternate = Path.Combine(root, Path.GetFileName(executable));
+            File.Copy(executable, local);
+            File.Copy(executable, alternate);
+            using var signal = new EventWaitHandle(false, EventResetMode.ManualReset, UpdateCompanionControl.GetStopEventName(root));
+            try
+            {
+                File.SetAttributes(local, FileAttributes.ReadOnly);
+                File.SetAttributes(alternate, FileAttributes.ReadOnly);
+                True(await UpdateCompanionControl.StopAsync(profile));
+                True(signal.WaitOne(0)); signal.Reset();
+                True(await UpdateCompanionControl.StopAsync(root, Path.GetFileName(alternate)));
+                True(signal.WaitOne(0) && !second.HasExited);
+                True(File.GetAttributes(local).HasFlag(FileAttributes.ReadOnly));
+                using var held = File.OpenHandle(local, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var cancel = new CancellationTokenSource();
+                var waiting = UpdateCompanionControl.StopAsync(profile, cancel.Token);
+                True(!waiting.IsCompleted); cancel.Cancel();
+                await Throws<OperationCanceledException>(() => waiting);
+            }
+            finally
+            {
+                File.SetAttributes(local, FileAttributes.Normal);
+                File.SetAttributes(alternate, FileAttributes.Normal);
+            }
+
+            // This process has a live executable image but no artificial file lock.
+            var probeRoot = Path.GetDirectoryName(executable)!;
+            using var probeSignal = new EventWaitHandle(false, EventResetMode.ManualReset, UpdateCompanionControl.GetStopEventName(probeRoot));
+            var stopping = UpdateCompanionControl.StopAsync(probeRoot, Path.GetFileName(executable));
+            True(probeSignal.WaitOne(0) && !stopping.IsCompleted && !second.HasExited);
+            File.WriteAllText(Path.Combine(processes[1].Root, "exit.flag"), "exit");
+            await second.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            True(await stopping.WaitAsync(TimeSpan.FromSeconds(5)));
         }
         finally
         {

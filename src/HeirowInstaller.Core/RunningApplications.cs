@@ -53,6 +53,7 @@ public sealed class RunningApplicationTarget
     public IReadOnlyList<string> WaitOnlyExecutables { get; } = [];
     public IReadOnlyList<RunningApplication> WaitOnlyProcesses { get; private init; } = [];
     internal IReadOnlySet<string> ExcludedExecutables { get; }
+    internal string? DeferredMachineMsi { get; private init; }
     public IReadOnlySet<string> OwnedApplicationImages { get; }
 
     private RunningApplicationTarget(string id, string name, string operation, string directory, string entryPoint,
@@ -111,7 +112,8 @@ public sealed class RunningApplicationTarget
     public static RunningApplicationTarget FromConfiguration(UpdateCompanionConfiguration configuration, string operation = "update") =>
         new(configuration.ProductId, configuration.Name, operation, configuration.InstallDirectory, configuration.EntryPoint,
             configuration.AffectedResourceFiles, [PackageSafety.UnderRoot(configuration.InstallDirectory, "heirowUpdater.exe")],
-            configuration.VerifiedOwnedApplicationImages, configuration.VerifiedInspectionResourceFiles);
+            configuration.VerifiedOwnedApplicationImages, configuration.VerifiedInspectionResourceFiles)
+        { DeferredMachineMsi = configuration.VerifiedMachineMsiProductCode };
 
     private RunningApplicationTarget(RunningApplicationTarget source, IReadOnlyList<string> waitOnly)
     {
@@ -119,6 +121,7 @@ public sealed class RunningApplicationTarget
         InstallDirectory = source.InstallDirectory; ExecutablePath = source.ExecutablePath;
         AffectedResourceFiles = source.AffectedResourceFiles; ExcludedExecutables = source.ExcludedExecutables;
         InspectionResourceFiles = source.InspectionResourceFiles;
+        DeferredMachineMsi = source.DeferredMachineMsi;
         OwnedApplicationImages = source.OwnedApplicationImages;
         WaitOnlyExecutables = waitOnly;
         WaitOnlyProcesses = source.WaitOnlyProcesses;
@@ -342,10 +345,19 @@ public static partial class RunningApplications
         var found = new List<RunningApplication>();
         using var currentProcess = Process.GetCurrentProcess();
         var currentSession = currentProcess.SessionId;
+        // The non-elevated updater cannot stop a Session 0 service. Defer only
+        // registered MSI services to the elevated engine, which rechecks all
+        // locks independently before changing files.
+        var deferred = target.DeferredMachineMsi is { } productCode
+            ? WindowsMsiServices.Discover(productCode, target.InstallDirectory) : [];
         foreach (var candidate in candidates.Values)
         {
             token.ThrowIfCancellationRequested();
             if (candidate.Id == Environment.ProcessId) continue;
+            if (candidate.ApplicationType == 3 && candidate.ServiceName.Length > 0 &&
+                !target.WaitOnlyProcesses.Any(p => p.ProcessId == candidate.Id) &&
+                deferred.Any(service => service.Name.Equals(candidate.ServiceName, StringComparison.OrdinalIgnoreCase) &&
+                    !target.WaitOnlyExecutables.Contains(service.Executable, StringComparer.OrdinalIgnoreCase))) continue;
             try
             {
                 using var process = Process.GetProcessById(candidate.Id);
@@ -459,7 +471,7 @@ public static partial class RunningApplications
 
     private static class RestartManager
     {
-        internal sealed record Candidate(int Id, long StartTicks, string Name, int ApplicationType);
+        internal sealed record Candidate(int Id, long StartTicks, string Name, int ApplicationType, string ServiceName = "");
         internal static Dictionary<int, Candidate> Query(string[] files)
         {
             var key = new StringBuilder(33);
@@ -479,7 +491,7 @@ public static partial class RunningApplications
                     if (error == 0)
                         return entries.Take((int)count).ToDictionary(x => x.Process.Id, x => new Candidate(x.Process.Id,
                             DateTime.FromFileTimeUtc(((long)x.Process.Start.dwHighDateTime << 32) | (uint)x.Process.Start.dwLowDateTime).Ticks,
-                            x.Name ?? "", x.ApplicationType));
+                            x.Name ?? "", x.ApplicationType, x.ServiceName ?? ""));
                 }
                 if (error != 0) throw new Win32Exception(error, "Unable to finish inspecting applications using installed resources.");
                 return [];

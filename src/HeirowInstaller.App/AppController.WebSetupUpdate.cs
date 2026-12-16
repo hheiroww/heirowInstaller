@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Text;
 using HeirowInstaller.Core;
+using HeirowInstaller.Desktop;
 
 namespace HeirowInstaller.App;
 
@@ -87,7 +88,7 @@ internal sealed partial class AppController
         return true;
     }
 
-    private async Task InstallWebSetupUpdateAsync(WebSetupUpdate update)
+    private async Task InstallWebSetupUpdateAsync(WebSetupUpdate update, InstallPlan? reviewed, long confirmedUtcTicks)
     {
         Stage = SetupStage.Progress;
         Begin("Updating application", SetupProductName ?? update.Product.Name);
@@ -107,6 +108,9 @@ internal sealed partial class AppController
                     options.Features = stage.SelectedFeatures.ToList();
                     using var metadata = PackageReader.OpenMetadata(stage.MetadataPath);
                     var plan = engine.Plan(metadata, options);
+                    if (reviewed is not null && metadata.PublisherKeySha256 is not null && plan.IsUpgrade)
+                        options.RunningApplicationsPrompt = ReviewedApplicationClosure.Once(
+                            RunningApplicationTarget.FromPlan(reviewed, "update"), confirmedUtcTicks, PromptRunningApplicationsAsync);
                     await WaitForRequestedProcessAsync(RunningApplicationTarget.FromPlan(plan, "update", options.Isolated), token);
                     if (!(plan.RequiresElevation && !InstallerEngine.IsElevated && !options.Isolated || arguments.WizardSmokeDirectory is not null))
                         return await engine.ApplyPreparedFileUpdateAsync(stage, options, progress, token);
@@ -114,7 +118,7 @@ internal sealed partial class AppController
                     // The worker must take its own exclusive lease and verify the sparse stage.
                     stage.Dispose();
                     return await ElevatedInstallWorker.InstallAsync(stage.MetadataPath, plan, options,
-                        PromptRunningApplicationsAsync, progress, arguments.WizardSmokeDirectory, token, "apply-files", stage.Root);
+                        options.RunningApplicationsPrompt!, progress, arguments.WizardSmokeDirectory, token, "apply-files", stage.Root);
                 }
             }, token);
 

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using HeirowInstaller.Core;
+using HeirowInstaller.Desktop;
 using HeirowInstaller.Publishing;
 using HeirowUpdater.SocketJack;
 using System.Text.Json;
@@ -312,13 +313,23 @@ internal sealed partial class AppController : IDisposable
         RunningApplicationsPrompt = PromptRunningApplicationsAsync
     };
 
-    internal async Task InstallAsync()
+    internal bool WarnBeforeClosing => OperatingSystem.IsWindows() && !arguments.Silent && !arguments.Isolated &&
+        Stage == SetupStage.Review && Plan is { IsUpgrade: true } &&
+        (IsWebSetupFileUpdate ? webSetupUpdate!.Product.PublisherKeySha256 : verifiedPlanningPackage?.PublisherKeySha256) is { Length: 64 };
+
+    // Only the visible review button grants this one-shot approval. Automatic
+    // --install and unreviewed calls must retain the normal interactive guard.
+    internal Task InstallReviewedAsync() => InstallAsync(WarnBeforeClosing ? Plan : null);
+    internal Task InstallAsync() => InstallAsync(null);
+
+    private async Task InstallAsync(InstallPlan? reviewed)
     {
         if (Manifest is null || Busy) return;
         if (LicenseText is not null && !LicenseAccepted) { Stage = SetupStage.Package; Notify(); return; }
+        var confirmedUtcTicks = DateTime.UtcNow.Ticks;
         if (webSetupUpdate is { } update)
         {
-            await InstallWebSetupUpdateAsync(update);
+            await InstallWebSetupUpdateAsync(update, reviewed, confirmedUtcTicks);
             return;
         }
         Begin("Checking installation choices", "Checking the selected features and installation location.");
@@ -344,12 +355,15 @@ internal sealed partial class AppController : IDisposable
                 if (IsPreparedUpdate || arguments.WebsiteLocalPackage)
                     options.SharedPackageTransport = new PreparedDependencyTransport(reader.Manifest, packagePath);
                 var plan = engine.Plan(reader, options);
+                if (reviewed is not null && reader.PublisherKeySha256 is not null && plan.IsUpgrade)
+                    options.RunningApplicationsPrompt = ReviewedApplicationClosure.Once(
+                        RunningApplicationTarget.FromPlan(reviewed), confirmedUtcTicks, PromptRunningApplicationsAsync);
                 if (IsWizard && !IsPreparedUpdate && !arguments.WebsiteLocalPackage && reader.Manifest.SharedPackages is { Count: > 0 })
                     await RestoreAccountAsync(renew: false, Cancellation!.Token);
                 await WaitForRequestedProcessAsync(RunningApplicationTarget.FromPlan(plan, IsPreparedUpdate ? "update" : "install", options.Isolated), Cancellation!.Token);
                 if (useWorker)
                     return await ElevatedInstallWorker.InstallAsync(packagePath, plan, options,
-                        PromptRunningApplicationsAsync, Reporter(), arguments.WizardSmokeDirectory, Cancellation.Token);
+                        options.RunningApplicationsPrompt!, Reporter(), arguments.WizardSmokeDirectory, Cancellation.Token);
                 return await engine.InstallAsync(reader, options, Reporter(), Cancellation!.Token);
             });
             await RefreshInstalledAsync();

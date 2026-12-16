@@ -1,4 +1,5 @@
 using Microsoft.Xna.Framework;
+using HeirowInstaller.Desktop;
 
 namespace HeirowInstaller.App;
 
@@ -43,6 +44,7 @@ internal sealed partial class InstallerScene
             Action("setup.next", next, Width - 186, BodyBottom - 48, 152, () =>
             {
                 if (Controller.LicenseText is not null && !Controller.LicenseAccepted) { showLicense = true; Controller.Notify(); }
+                else if (stage == SetupStage.Review) _ = Controller.InstallReviewedAsync();
                 else Controller.NextStage();
             }, true, !Controller.Busy);
         }
@@ -199,15 +201,19 @@ internal sealed partial class InstallerScene
         bool update = Controller.IsWebSetupFileUpdate;
         Text(update ? "Ready to update" : "Ready to make it yours.", Left, y, BodyWidth, 40, 21, bold: true);
         var failed = update && Controller.Failed;
-        Text(failed ? Controller.StatusDetail : update ? "Setup uses your existing installation and feature choices." : "Review the installation. Changes begin when you choose Install application.",
-            Left, y + 50, BodyWidth, 43, 10.5f, failed ? Theme.Orange : Theme.Muted, wrap: failed);
+        var warn = Controller.WarnBeforeClosing;
+        Text(warn ? ReviewedApplicationClosure.Warning + " " + ReviewedApplicationClosure.DataLoss :
+            failed ? Controller.StatusDetail : update ? "Setup uses your existing installation and feature choices." : "Review the installation. Changes begin when you choose Install application.",
+            Left, y + 48, BodyWidth, 48, 10.5f, warn || failed ? Theme.Orange : Theme.Muted, wrap: warn || failed);
         Box(Left, y + 100, BodyWidth, 135, Theme.Surface, 12);
         Text(Controller.SetupProductName + "  " + Controller.Manifest!.Version, Left + 24, y + 117, BodyWidth - 48, 35, 16, bold: true);
         Text(Controller.DisplayInstallDirectory, Left + 24, y + 164, BodyWidth - 48, 26, 10.5f, Theme.Muted);
         Text(Controller.Scope == "machine" ? "All users · Administrator access required" : "Current user", Left + 24, y + 201, BodyWidth - 48, 24, 9, Theme.Orange);
         if (update && Controller.LicenseText is not null)
             Action("setup.license", "Review license", Width - 206, y + 185, 147, () => { showLicense = true; Controller.Notify(); });
-        var operations = Field("setup.operations", string.Join(Environment.NewLine, Controller.Plan!.Operations.Select(operation => "✓  " + operation)), Left, y + 258, BodyWidth, _ => { }, true, Math.Max(80, BodyBottom - 63 - y - 258));
+        var summary = string.Join(Environment.NewLine, Controller.Plan!.Operations.Select(operation => "✓  " + operation));
+        if (warn && failed) summary = Controller.StatusDetail + Environment.NewLine + summary;
+        var operations = Field("setup.operations", summary, Left, y + 258, BodyWidth, _ => { }, true, Math.Max(80, BodyBottom - 63 - y - 258));
         ReadOnlyField(operations);
     }
 

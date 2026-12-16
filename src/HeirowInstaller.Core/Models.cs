@@ -111,6 +111,9 @@ public sealed class UpdateCompanionConfiguration
     /// <summary>Runtime-only inspection files rebound to the verified signed installed payload.</summary>
     [JsonIgnore]
     public IReadOnlyList<string>? VerifiedInspectionResourceFiles { get; set; }
+    /// <summary>Installed machine MSI, rebound from signed metadata for the pre-elevation application check.</summary>
+    [JsonIgnore]
+    public string? VerifiedMachineMsiProductCode { get; set; }
     public int FormatVersion { get; set; } = 1;
     public string ProductId { get; set; } = "";
     public string Name { get; set; } = "";

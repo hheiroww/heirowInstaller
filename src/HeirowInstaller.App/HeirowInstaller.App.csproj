@@ -16,6 +16,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="HeirowInstaller.GraphicsFallback.Tests" />
     <Compile Include="../Shared/DesktopPlatform.cs" Link="DesktopPlatform.cs" />
+    <Compile Include="../Shared/ReviewedApplicationClosure.cs" Link="ReviewedApplicationClosure.cs" />
     <Compile Include="../../templates/bootstrap/HeirowUpdaterBootstrap.cs" Link="Bootstrap/HeirowUpdaterBootstrap.cs" />
     <ProjectReference Include="../HeirowInstaller.Core/HeirowInstaller.Core.csproj" />
     <ProjectReference Include="../HeirowUpdater.SocketJack/HeirowUpdater.SocketJack.csproj" />

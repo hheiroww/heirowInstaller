@@ -30,12 +30,12 @@ public static class UpdateCompanionControl
                     foreach (var path in paths)
                     {
                         PackageSafety.EnsureNoReparsePoints(path);
-                        if (File.Exists(path)) using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+                        if (File.Exists(path)) using (File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.None)) { }
                     }
                     if (configuration.SharedRuntime is null)
                     {
                         var legacy = PackageSafety.UnderRoot(configuration.InstallDirectory, "heirowUpdater.exe");
-                        if (File.Exists(legacy)) using (new FileStream(legacy, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+                        CheckLocalImage(legacy);
                     }
                     return !OperatingSystem.IsWindows() || signal is not null; // Other apps may still execute the same immutable shared runtime.
                 }
@@ -80,9 +80,7 @@ public static class UpdateCompanionControl
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                // Opening for replacement access does not alter the file. The Windows image
-                // section keeps this unavailable until the updater process has really exited.
-                if (File.Exists(executable)) using (new FileStream(executable, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+                CheckLocalImage(executable);
                 return true;
             }
             catch (IOException) when (timeout.Elapsed < TimeSpan.FromSeconds(10))
@@ -94,5 +92,35 @@ public static class UpdateCompanionControl
                 throw new IOException("The application updater did not stop in time for maintenance. Close its update window and retry.", error);
             }
         }
+    }
+
+    private static void CheckLocalImage(string executable)
+    {
+        // The watcher and its signal belong to the original user, who normally has
+        // read/execute rights only in Program Files. Replacement runs separately.
+        PackageSafety.EnsureNoReparsePoints(executable);
+        if (!File.Exists(executable)) return;
+        using var probe = File.OpenHandle(executable, FileMode.Open, FileAccess.Read, FileShare.None);
+        // An executable image can remain mapped after the loader closes its file
+        // handle. A read-only probe alone does not prove the process has exited.
+        if (OperatingSystem.IsWindows() && RunningApplications.HasCompanionImage(executable))
+            throw new IOException("The application updater image is still running.");
+    }
+}
+
+public static partial class RunningApplications
+{
+    internal static bool HasCompanionImage(string executable)
+    {
+        var candidates = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(executable));
+        try
+        {
+            // The updater's own 'stop' command must not wait for itself or for
+            // equally named updaters installed by other applications.
+            return candidates.Any(process => process.Id != Environment.ProcessId &&
+                TryReadProcessImage(process.Id, out var image, out _) &&
+                image.Equals(executable, StringComparison.OrdinalIgnoreCase));
+        }
+        finally { foreach (var process in candidates) process.Dispose(); }
     }
 }

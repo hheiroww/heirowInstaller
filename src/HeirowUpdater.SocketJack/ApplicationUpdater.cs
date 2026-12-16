@@ -135,6 +135,10 @@ public static class ApplicationUpdater
             configuration.AffectedResourceFiles = runningTarget.AffectedResourceFiles.ToList();
             configuration.VerifiedOwnedApplicationImages = runningTarget.OwnedApplicationImages.ToArray();
             configuration.VerifiedInspectionResourceFiles = runningTarget.InspectionResourceFiles;
+            configuration.VerifiedMachineMsiProductCode = installed is { Scope: "machine", IsMsi: true, Isolated: false } &&
+                Guid.TryParse(installed.MsiProductCode, out var recorded) &&
+                Guid.TryParse(package.Manifest.LegacyMsi?.ProductCode, out var signed) && recorded == signed
+                ? installed.MsiProductCode : null;
         }
         configuration.CurrentVersion = installed.Version;
         configuration.Features = installed.Features;
