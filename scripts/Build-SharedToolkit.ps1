@@ -6,7 +6,7 @@ param(
     [Parameter(Mandatory)][string]$CliPath,
     [Parameter(Mandatory)][string]$RuntimePackagePath,
     [Parameter(Mandatory)][uri]$RuntimePackageUrl,
-    [ValidatePattern('^\[\d+\.\d+\.\d+\.\d+\]$')][string]$ProjectZPackageVersion = '[2026.12.10.1]',
+    [ValidatePattern('^\[\d+\.\d+\.\d+\.\d+\]$')][string]$ProjectZPackageVersion = '[2026.12.17.1]',
     [string]$RootPackageCache = $(if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $env:USERPROFILE '.nuget/packages' }),
     [string]$Version,
     [ValidateSet('win-x64','win-arm64')][string]$Runtime = 'win-x64'

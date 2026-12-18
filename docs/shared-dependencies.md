@@ -159,7 +159,7 @@ explicit task-owned `-DependencyCacheDirectory`.
 Build the maintenance package first with `Build-SharedToolkit.ps1`, supplying
 `-CliPath`, `-RuntimePackagePath`, `-RuntimePackageUrl`, and the established
 `-SigningKey`. The new recipe defaults `-ProjectZPackageVersion` to exact
-`[2026.12.10.1]`; every publish receives that same override. Its three native
+`[2026.12.17.1]`; every publish receives that same override. Its three native
 apphosts remain framework-dependent and share ordinary maintenance DLLs once.
 The builder verifies the canonical signed .NET archive and extracts its runtime
 once under `dotnet/` in the signed maintenance package. The cached installer,

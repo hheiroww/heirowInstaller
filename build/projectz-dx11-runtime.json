@@ -1,10 +1,10 @@
 {
-  "version": "2026.12.10.1",
-  "sourceCommit": "65ce3d95d29f5cf2f6af3d7925cfa9d1fcb42e74",
-  "url": "https://github.com/hheiroww/Project-Z/releases/download/v2026.12.10.1/ProjectZ.VisualStudio2026.vsix",
-  "bytes": 61220558,
-  "sha256": "e75d9f9995c69caf7e923e92b896a5775e62a99bc6af10b30d786d09233fd7e7",
+  "version": "2026.12.17.1",
+  "sourceCommit": "06ecefe564f76ba9e122e621df357d2ae0c7c10d",
+  "url": "https://github.com/hheiroww/Project-Z/releases/download/v2026.12.17.1/ProjectZ.VisualStudio2026.vsix",
+  "bytes": 61250692,
+  "sha256": "578e12df497b4830f76c53b656ef3f7eb447cd708288a206a11f321dc899c3b7",
   "entry": "ProjectTemplates/CSharp/ProjectZ/ProjectZ.CSharp/ProjectZ/Runtime/DirectX11/ProjectZ.dll",
-  "runtimeBytes": 819200,
-  "runtimeSha256": "17dc7c36ef765483c18ec2aef9584521787c5d6580c7800f681a59896cd628d2"
+  "runtimeBytes": 827392,
+  "runtimeSha256": "e6ec0065ba9de410d3cdd0fc23077c33b4dcdd6c5e5a0cd8b858ad52d82a1e7c"
 }

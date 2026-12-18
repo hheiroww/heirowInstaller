@@ -46,13 +46,13 @@
   <Target Name="ValidateInstallerGraphicsBackend" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(InstallerGraphicsBackend)' != 'DirectX12' and '$(InstallerGraphicsBackend)' != 'DirectX11'" Text="InstallerGraphicsBackend must be DirectX12 or DirectX11." />
     <Error Condition="'$(InstallerGraphicsBackend)' == 'DirectX11' and ('$(InstallerDesktopPlatform)' != 'Windows' or '$(UseLocalProjectZ)' == 'true' or !Exists('$(InstallerProjectZDx11RuntimePath)'))" Text="The Windows DX11 host requires the reviewed official Project-Z template runtime via InstallerProjectZDx11RuntimePath." />
-    <Error Condition="'$(InstallerGraphicsBackend)' == 'DirectX11' and '$(ProjectZPackageVersion)' != '[2026.12.10.1]'" Text="The reviewed DirectX 11 template runtime requires the matching exact ProjectZ [2026.12.10.1] package." />
+    <Error Condition="'$(InstallerGraphicsBackend)' == 'DirectX11' and '$(ProjectZPackageVersion)' != '[2026.12.17.1]'" Text="The reviewed DirectX 11 template runtime requires the matching exact ProjectZ [2026.12.17.1] package." />
     <Error Condition="'$(InstallerGraphicsBackend)' != 'DirectX11' and '$(InstallerRequireDx11Fallback)' == 'true' and !Exists('$(InstallerDx11FallbackExecutable)')" Text="Release launchers must embed the verified signed DX11 host via InstallerDx11FallbackExecutable." />
     <Error Condition="'$(InstallerGraphicsBackend)' == 'DirectX11' and '$(InstallerDx11FallbackExecutable)' != ''" Text="The secondary must not embed another fallback host." />
   </Target>
   <Target Name="ValidateInstallerDx11Runtime" BeforeTargets="ResolveAssemblyReferences" Condition="'$(InstallerGraphicsBackend)' == 'DirectX11'">
     <GetFileHash Files="$(InstallerProjectZDx11RuntimePath)" Algorithm="SHA256"><Output TaskParameter="Items" ItemName="_InstallerDx11RuntimeHash" /></GetFileHash>
-    <Error Condition="'%(_InstallerDx11RuntimeHash.FileHash)' != '17DC7C36EF765483C18EC2AEF9584521787C5D6580C7800F681A59896CD628D2'" Text="The DX11 framework differs from the reviewed official 2026.12.10.1 VSIX payload." />
+    <Error Condition="'%(_InstallerDx11RuntimeHash.FileHash)' != 'E6EC0065BA9DE410D3CDD0FC23077C33B4DCDD6C5E5A0CD8B858AD52D82A1E7C'" Text="The DX11 framework differs from the reviewed official 2026.12.17.1 VSIX payload." />
     <PropertyGroup><AssemblySearchPaths>{HintPathFromItem};$(AssemblySearchPaths)</AssemblySearchPaths></PropertyGroup>
   </Target>
   <Target Name="RequirePublishedInstallerDx11Fallback" BeforeTargets="PrepareForPublish" Condition="'$(InstallerDesktopPlatform)' == 'Windows' and '$(InstallerGraphicsBackend)' == 'DirectX12'">
