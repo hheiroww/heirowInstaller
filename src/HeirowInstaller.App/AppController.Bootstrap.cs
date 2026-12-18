@@ -48,7 +48,7 @@ internal sealed partial class AppController
                 using var transport = new SetupPackageTransport(AccountOrigin, session);
                 using var client = new UpdateClient(allowLoopback: arguments.Isolated && endpoint.IsLoopback, transport: transport);
                 return await client.DownloadStreamingApplicationAsync(feed, directory, TimeSpan.FromMinutes(1),
-                    new SetupDownloadProgress(value => ReportSetupDownload(value, token)), token);
+                    new SetupDownloadProgress(game.Enqueue, value => ReportSetupDownload(value, token)), token);
             }
             var path = await Download();
             await game.OnUiAsync(() => End("Application files ready", "Opening the verified installation options."));
@@ -62,7 +62,7 @@ internal sealed partial class AppController
         catch (Exception error) { await ErrorAsync("Could not prepare application setup", error); }
     }
 
-    private void ReportSetupDownload(InstallProgress value, CancellationToken token) => game.Enqueue(() =>
+    private void ReportSetupDownload(InstallProgress value, CancellationToken token)
     {
         if (!Busy || token.IsCancellationRequested || Cancellation?.Token != token) return;
         Progress = value.CompletedBytes is { } bytes && value.TotalBytes is > 0
@@ -70,5 +70,5 @@ internal sealed partial class AppController
         Status = value.Phase == "cache" ? "Using downloaded application files" : "Downloading application files";
         StatusDetail = value.Message;
         ProgressChanged?.Invoke();
-    });
+    }
 }

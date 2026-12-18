@@ -79,10 +79,10 @@ internal sealed partial class InstallerScene
     private void BuildWizardPreparing()
     {
         Box(Left, 158, BodyWidth, 296, Theme.Surface, 14);
-        var title = Text(Controller.Failed ? "Setup needs attention" : Controller.Busy ? Controller.Status : "Getting your setup ready",
-            Left + 28, 196, BodyWidth - 56, 46, 24, bold: true);
-        var detail = Text(Controller.Failed || Controller.Busy ? Controller.StatusDetail : "Checking the application and its installation files.",
-            Left + 29, 267, BodyWidth - 58, 95, 12, Theme.Muted, wrap: true);
+        var title = LiveText("", Left + 28, 196, BodyWidth - 56, 46, 24, bold: true);
+        var detail = LiveText("", Left + 29, 267, BodyWidth - 58, 95, 12, Theme.Muted, wrap: true);
+        SetLiveLabel(title, Controller.Failed ? "Setup needs attention" : Controller.Busy ? Controller.Status : "Getting your setup ready");
+        SetLiveLabel(detail, Controller.Failed || Controller.Busy ? Controller.StatusDetail : "Checking the application and its installation files.");
         if (Controller.Busy) { preparingTitle = title; progressDetail = detail; }
         if (Controller.CanRetryWebSetup && !Controller.Busy)
             Action("wizard.retry", "Retry", Left, BodyBottom - 48, 152, () => _ = Controller.OpenRemotePackageAsync(), true);
@@ -136,14 +136,12 @@ internal sealed partial class InstallerScene
     private void BuildWizardDetails()
     {
         Box(0, 0, Width, Height, new Color(0, 0, 0, 200), 0, Color.Transparent).isMouseBypassEnabled = false;
-        var width = Math.Min(740, Width - 80); var height = Math.Min(540, Height - 120);
+        var width = Math.Min(790, Width - 80); var height = Math.Min(600, Height - 120);
         var x = (Width - width) / 2; var y = (Height - height) / 2;
         Box(x, y, width, height, Theme.Surface, 14);
         Text(Controller.IsWebSetupFileUpdate ? "Update details" : "Installation details", x + 25, y + 24, width - 50, 41, 21, bold: true);
         Text(Controller.SetupProductName ?? "Setup", x + 27, y + 79, width - 54, 28, 11, Theme.Muted);
-        var details = Field("wizard.details", string.Join(Environment.NewLine, Controller.Activity.Select(entry => $"{entry.Time:HH:mm:ss}  {entry.Title}: {entry.Detail}")),
-            x + 25, y + 127, width - 50, _ => { }, true, height - 217);
-        ReadOnlyField(details);
+        BuildActivityRows("wizard.details", x + 25, y + 117, width - 50, y + height - 65, wizard: true);
         Action("wizard.details.close", "Close details", x + width - 198, y + height - 65, 173, () => { showWizardDetails = false; Controller.Notify(); }, true);
     }
 

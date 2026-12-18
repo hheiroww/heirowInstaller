@@ -21,7 +21,6 @@ internal sealed partial class InstallerScene : Scene
     private int lastWidth, lastHeight;
     private bool dirty;
     private int installedPage;
-    private int activityPage;
     private bool confirmUninstall;
     private bool showLicense;
     private bool showLegalEditor;
@@ -75,12 +74,16 @@ internal sealed partial class InstallerScene : Scene
 
     public override void Tick(GameTime gameTime)
     {
-        if (activityDirty && Stopwatch.GetElapsedTime(activityRefresh).TotalMilliseconds >= 250)
-        { activityDirty = false; activityRefresh = Stopwatch.GetTimestamp(); dirty = true; }
         // Input is dispatched by SceneManager immediately before this tick.
         // Register the replacement before base.Tick processes the scene queues;
         // drawing a tree queued after that point would produce an empty frame.
         RefreshLayoutIfNeeded();
+        if (activityDirty && Stopwatch.GetElapsedTime(activityRefresh).TotalMilliseconds >= 250)
+        {
+            activityDirty = false;
+            activityRefresh = Stopwatch.GetTimestamp();
+            refreshActivityRows?.Invoke();
+        }
         if (Controller.Busy)
         {
             busySeconds += gameTime.ElapsedGameTime.TotalSeconds;
@@ -91,7 +94,7 @@ internal sealed partial class InstallerScene : Scene
                 busyProgress.Position = new(Left + 15 + (fraction > 0 ? 0 : (BodyWidth - 30) * .82f * (float)((Math.Sin(busySeconds * 3) + 1) / 2)), Height - 29);
                 busyProgress.Margin = new((int)busyProgress.Position.X, (int)busyProgress.Position.Y, 0, 0);
             }
-            if (busyElapsed is not null) busyElapsed.Text = $"{busySeconds:0}s elapsed";
+            if (busyElapsed is not null) SetProgressText(busyElapsed, $"{busySeconds:0}s elapsed");
             if (legalBusyIndicator is not null)
             {
                 legalBusyIndicator.Position = new(legalBusyX + legalBusyWidth * .82f * (float)((Math.Sin(busySeconds * 3) + 1) / 2), legalBusyY);
@@ -112,6 +115,8 @@ internal sealed partial class InstallerScene : Scene
         usedArtwork.Clear();
         var previousRoot = root;
         var previousControls = controls.ToArray();
+        var previousRefresh = refreshActivityRows;
+        refreshActivityRows = null;
         controls.Clear();
         root = new RectangleElement(this) { Position = Vector2.Zero, Size = new Vector2(Width, Height), BackgroundColor = Color.Transparent, Padding = new Thickness(0) };
         try
@@ -138,6 +143,12 @@ internal sealed partial class InstallerScene : Scene
             if (showWizardDetails) BuildWizardDetails();
             if (Controller.RunningApplicationsDialog is not null) BuildRunningApplicationsDialog();
             AddElement(root);
+            activityDirty = false;
+            if (refreshActivityRows is null)
+            {
+                ActivityPageIndex = ActivityRowCount = 0;
+                pausedActivity = null;
+            }
             previousRoot?.Dispose();
             foreach (var path in artwork.Keys.Where(path => !usedArtwork.Contains(path)).ToArray())
             { artwork[path].Dispose(); artwork.Remove(path); }
@@ -145,6 +156,7 @@ internal sealed partial class InstallerScene : Scene
         }
         catch
         {
+            refreshActivityRows = previousRefresh;
             root.Dispose(); root = previousRoot;
             controls.Clear();
             foreach (var control in previousControls) controls.Add(control.Key, control.Value);
@@ -289,27 +301,32 @@ internal sealed partial class InstallerScene : Scene
         var y = Height - 82;
         Box(Left, y, BodyWidth, 59, Theme.Surface, 10, Controller.Failed ? Theme.Danger : Theme.Border);
         Box(Left + 15, y + 17, 7, 7, Controller.Failed ? Theme.Danger : Controller.Busy ? Theme.Orange : Theme.Lime, 4, Color.Transparent);
-        statusTitle = Text(Controller.Status, Left + 33, y + 8, BodyWidth - (Controller.Busy ? 170 : 50), 22, 10, Controller.Failed ? Theme.Danger : Theme.Text, true);
-        statusDetail = Text(Controller.StatusDetail, Left + 33, y + 33, BodyWidth - 50, 20, 8.5f, Theme.Muted);
+        statusTitle = LiveText("", Left + 33, y + 8, BodyWidth - (Controller.Busy ? 170 : 50), 22, 10, Controller.Failed ? Theme.Danger : Theme.Text, true);
+        statusDetail = LiveText("", Left + 33, y + 33, BodyWidth - 50, 20, 8.5f, Theme.Muted);
+        SetLiveLabel(statusTitle, Controller.Status);
+        SetLiveLabel(statusDetail, Controller.StatusDetail);
         if (Controller.Busy)
         {
-            busyElapsed = Text($"{busySeconds:0}s elapsed", Width - 160, y + 8, 110, 22, 9, Theme.Muted);
+            busyElapsed = LiveText("", Width - 160, y + 8, 110, 22, 9, Theme.Muted);
+            SetProgressText(busyElapsed, $"{busySeconds:0}s elapsed");
             busyProgress = Box(Left + 15, Height - 29, (BodyWidth - 30) * .18f, 3, Theme.Lime, 1, Color.Transparent);
         }
     }
 
     private void RefreshProgress()
     {
-        static void Set(TextElement? element, string value) { if (element is not null && element.Text != value) element.Text = value; }
-        Set(statusTitle, Controller.Status); Set(statusDetail, Controller.StatusDetail);
-        Set(preparingTitle, Controller.Status);
-        Set(progressPercent, $"{Controller.Progress:P0}"); Set(progressDetail, Controller.StatusDetail);
+        SetLiveLabel(statusTitle, Controller.Status);
+        SetLiveLabel(statusDetail, Controller.StatusDetail);
+        SetLiveLabel(preparingTitle, Controller.Status);
+        SetLiveLabel(progressPercent, $"{Controller.Progress:P0}");
+        SetLiveLabel(progressDetail, Controller.StatusDetail);
         if (progressBar is not null) progressBar.Size = new(Math.Max(8, (BodyWidth - 48) * (float)Controller.Progress), 8);
-        if (Controller.Page == DesktopPage.Activity || showWizardDetails) activityDirty = true;
+        if (refreshActivityRows is not null && pausedActivity is null) activityDirty = true;
     }
 
     protected override void Dispose(bool disposing)
     {
+        if (disposing) DisposeProgressFonts();
         base.Dispose(disposing);
         if (disposing) { foreach (var texture in artwork.Values) texture.Dispose(); artwork.Clear(); }
     }

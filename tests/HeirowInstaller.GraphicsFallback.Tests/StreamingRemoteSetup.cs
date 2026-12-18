@@ -9,9 +9,29 @@ internal static partial class Program
 {
     static void StreamingRemoteSetup()
     {
+        StreamingSetupProgressQueue();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         StreamingSetupTransportAsync(deadline.Token).GetAwaiter().GetResult();
         StreamingSetupWizard(deadline.Token);
+    }
+
+    static void StreamingSetupProgressQueue()
+    {
+        var queue = new Queue<Action>();
+        var reports = new List<InstallProgress>();
+        var progress = new SetupDownloadProgress(queue.Enqueue, reports.Add);
+        for (var index = 1; index <= 10000; index++)
+            progress.Report(new("download", "Receiving", 0, 0) { CompletedBytes = index });
+        Check(queue.Count == 1 && reports.Count == 0, "unknown-size downloads queue one callback while the UI is busy");
+        queue.Dequeue()();
+        Check(reports.Count == 1 && reports[0].CompletedBytes == 10000, "the pending callback displays the latest byte count");
+
+        progress.Report(new("download", "Receiving", 1, 2) { CompletedBytes = 1, TotalBytes = 2 });
+        progress.Report(new("download", "Received", 2, 2) { CompletedBytes = 2, TotalBytes = 2 });
+        Check(queue.Count == 1, "updates after a flush schedule a single new callback");
+        queue.Dequeue()();
+        Check(reports.Count == 2 && reports[1].CompletedBytes == 2 && reports[1].Message.Contains("Verifying download", StringComparison.Ordinal),
+            "a queued partial report yields to the final download status");
     }
 
     static async Task StreamingSetupTransportAsync(CancellationToken token)
@@ -45,7 +65,7 @@ internal static partial class Program
             Size = payload.Length, Sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload))
         };
         var reports = new List<InstallProgress>();
-        var progress = new SetupDownloadProgress(value =>
+        var progress = new SetupDownloadProgress(action => action(), value =>
         {
             reports.Add(value);
             if (value.CompletedBytes == 6) firstRead.TrySetResult();

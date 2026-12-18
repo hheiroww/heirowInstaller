@@ -145,23 +145,7 @@ internal sealed partial class InstallerScene
         var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "heirowInstaller", "Logs");
         Text("LATEST OPERATIONS", Left, 158, BodyWidth - 180, 25, 8.5f, Theme.Muted, true);
         Action("activity.logs", "Open log folder", Width - 203, 146, 169, () => OpenFolder(directory));
-        var count = Math.Max(1, (BodyBottom - 280) / 78);
-        activityPage = Math.Clamp(activityPage, 0, Math.Max(0, (Controller.Activity.Count - 1) / count));
-        foreach (var entry in Controller.Activity.Skip(activityPage * count).Take(count))
-        {
-            var index = Controller.Activity.IndexOf(entry) - activityPage * count;
-            var y = 211 + index * 78;
-            Box(Left, y, BodyWidth, 67, Theme.Surface, 9);
-            Box(Left + 16, y + 18, 6, 6, entry.Error ? Theme.Danger : Theme.Lime, 3, Color.Transparent);
-            Text(entry.Title, Left + 37, y + 10, BodyWidth - 135, 26, 10.5f, entry.Error ? Theme.Danger : Theme.Text, true);
-            Text(entry.Time.ToLocalTime().ToString("HH:mm:ss"), Width - 112, y + 13, 69, 22, 8.5f, Theme.Muted);
-            Text(entry.Detail, Left + 37, y + 40, BodyWidth - 58, 22, 9, Theme.Muted);
-        }
-        if (Controller.Activity.Count > count)
-        {
-            Action("activity.previous", "Newer", Left, BodyBottom - 48, 115, () => { activityPage--; Controller.Notify(); }, enabled: activityPage > 0);
-            Action("activity.next", "Older", Left + 128, BodyBottom - 48, 115, () => { activityPage++; Controller.Notify(); }, enabled: (activityPage + 1) * count < Controller.Activity.Count);
-        }
+        BuildActivityRows("activity", Left, 211, BodyWidth, BodyBottom - 48, wizard: false);
     }
 
     private void BuildSettings()

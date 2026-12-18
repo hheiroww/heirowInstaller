@@ -3,8 +3,9 @@ using HeirowInstaller.Core;
 
 namespace HeirowInstaller.App;
 
-internal sealed class SetupDownloadProgress(Action<InstallProgress> publish) : IProgress<InstallProgress>
+internal sealed class SetupDownloadProgress(Action<Action> enqueue, Action<InstallProgress> publish) : IProgress<InstallProgress>
 {
+    private InstallProgress? pending;
     private readonly Stopwatch elapsed = Stopwatch.StartNew();
     private TimeSpan lastReported;
     private TimeSpan sampleTime;
@@ -16,7 +17,7 @@ internal sealed class SetupDownloadProgress(Action<InstallProgress> publish) : I
     {
         if (value.CompletedBytes is not { } received || value.TotalBytes is not > 0)
         {
-            publish(value);
+            PostLatest(value);
             return;
         }
         var total = value.TotalBytes.Value;
@@ -51,8 +52,16 @@ internal sealed class SetupDownloadProgress(Action<InstallProgress> publish) : I
                 : $" · About {FormatRemaining(TimeSpan.FromSeconds(Math.Max(1, remainingSeconds)))} remaining";
         }
         else detail += " · Estimating time remaining";
-        publish(value with { Message = detail });
+        PostLatest(value with { Message = detail });
     }
+
+    private void PostLatest(InstallProgress value)
+    {
+        // Only the first unread report queues a callback, even for downloads without a known size.
+        if (Interlocked.Exchange(ref pending, value) is null) enqueue(Flush);
+    }
+
+    private void Flush() => publish(Interlocked.Exchange(ref pending, null)!);
 
     private static string FormatRemaining(TimeSpan duration) => duration.TotalHours >= 1
         ? $"{(int)duration.TotalHours}h {duration.Minutes:D2}m"

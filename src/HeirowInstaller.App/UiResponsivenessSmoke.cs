@@ -73,6 +73,38 @@ internal static class UiResponsivenessSmoke
             await Task.Delay(500);
             var after = await Ui(() => new { game.MainScene.RebuildCount, game.MainScene.ArtworkDecodeCount, game.MainScene.Controller.Progress });
             await game.OnUiAsync(() => game.Performance = null);
+            // Exercise the real renderer with a rolling history, including outlier
+            // paths. A single burst would coalesce to one frame and miss retention.
+            await game.OnUiAsync(() => game.Activate("setup.logs"));
+            await Wait(() => game.MainScene.HasControl("wizard.details"));
+            var startRebuilds = await Ui(() => game.MainScene.RebuildCount);
+            var baseline = GC.GetTotalMemory(true);
+            const int refreshes = 32;
+            string FirstDetail() => ((ProjectZ.Shared.Drawing.UI.Primitives.TextElement)game.MainScene.Control("wizard.details")).Text;
+            for (int batch = 0; batch < refreshes; batch++)
+            {
+                for (int file = 0; file < 200; file++)
+                    reporter.Report(new("verify-stage", $"package/{batch:D3}/{file:D3}/runtime/components/graphics-library.dll", file + 1, 200));
+                await Wait(() => FirstDetail().StartsWith($"package/{batch:D3}/199/", StringComparison.Ordinal));
+            }
+            await game.CaptureAsync(Path.Combine(output, "details.png"));
+            var retainedBytes = GC.GetTotalMemory(true) - baseline;
+            if (retainedBytes > 128L * 1024 * 1024 ||
+                await Ui(() => game.MainScene.RebuildCount != startRebuilds || game.MainScene.Controller.Activity.Count != 200))
+                throw new InvalidOperationException("Progress history exceeded its memory or layout budget.");
+            await game.OnUiAsync(() => game.Activate("wizard.details.next"));
+            await Wait(() => game.MainScene.ActivityPageIndex == 1);
+            var previous = await Ui(FirstDetail);
+            reporter.Report(new("verify-stage", "latest\n" + new string('x', 8192), 1, 1));
+            await Wait(() => game.MainScene.Controller.Activity[0].Detail.StartsWith("latest", StringComparison.Ordinal));
+            if (await Ui(FirstDetail) != previous) throw new InvalidOperationException("Older entries shifted during live progress.");
+            await game.OnUiAsync(() => game.Activate("wizard.details.previous"));
+            await Wait(() => game.MainScene.ActivityPageIndex == 0 && FirstDetail().StartsWith("latest", StringComparison.Ordinal));
+            if (await Ui(() => FirstDetail().Length > 160 || FirstDetail().Contains('\n')))
+                throw new InvalidOperationException("A long progress entry escaped its display bounds.");
+            await game.OnUiAsync(() => game.Activate("wizard.details.close"));
+            await Wait(() => !game.MainScene.HasControl("wizard.details"));
+
             static object Stats(IEnumerable<double> samples)
             {
                 var values = samples.Order().ToArray();
@@ -82,7 +114,7 @@ internal static class UiResponsivenessSmoke
             var result = new { completed = true, isolated = true, installed = false, globalInput = false, packageChanged = false,
                 startupFramesRendered, aaSamples = 16, filtering = "Anisotropic16x", update = Stats(timings.Updates), draw = Stats(timings.Draws),
                 drawIntervals = Stats(timings.DrawIntervals), navigationDispatchMilliseconds = navigation, navigationCompletionMilliseconds = navigationCompletion,
-                progressReports = 100000, progressMilliseconds, progressRebuilds = after.RebuildCount - before.RebuildCount,
+                refreshes, retainedBytes, progressReports = 100000, progressMilliseconds, progressRebuilds = after.RebuildCount - before.RebuildCount,
                 progressArtworkDecodes = after.ArtworkDecodeCount - before.ArtworkDecodeCount, finalProgress = after.Progress };
             await File.WriteAllTextAsync(Path.Combine(output, "ui-performance.json"), JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
             await game.CaptureAsync(Path.Combine(output, "progress.png"));
@@ -95,12 +127,13 @@ internal static class UiResponsivenessSmoke
             await game.OnUiAsync(() => { Environment.ExitCode = 1; game.Exit(); });
         }
         async Task<T> Ui<T>(Func<T> read) { T value = default!; await game.OnUiAsync(() => value = read()); return value; }
-        async Task Wait(Func<bool> condition)
+        async Task Wait(Func<bool> condition, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(condition))] string? step = null)
         {
             var deadline = Stopwatch.StartNew();
             while (!await Ui(condition))
             {
-                if (deadline.Elapsed > TimeSpan.FromMinutes(3)) throw new TimeoutException("The performance fixture did not reach the next stage.");
+                if (await Ui(() => game.MainScene.Controller.Failed)) throw new InvalidOperationException("The isolated wizard rejected the performance fixture.");
+                if (deadline.Elapsed > TimeSpan.FromMinutes(3)) throw new TimeoutException($"The performance fixture did not reach {step}.");
                 await Task.Delay(25);
             }
         }

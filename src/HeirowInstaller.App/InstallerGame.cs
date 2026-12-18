@@ -74,6 +74,7 @@ internal sealed partial class InstallerGame : Game, IInstallerDesktopHost
         manager = new SceneManager(this, 60) { MinimumViewportSize = new Point(980, 760) };
 #if WINDOWS
         manager.UseHardwareInput = arguments.PerformanceSmokeDirectory is null;
+        if (arguments.PerformanceSmokeDirectory is not null) manager.UseExternalInput = true;
 #endif
         MainScene = new InstallerScene(manager, this, arguments);
         manager.AddScene("installer", MainScene);

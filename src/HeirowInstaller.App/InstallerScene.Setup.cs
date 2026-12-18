@@ -225,8 +225,9 @@ internal sealed partial class InstallerScene
         Text(Controller.SetupProductName!, Left + 24, y + 195, BodyWidth - 48, 31, 13, Theme.Muted);
         Box(Left + 24, y + 262, BodyWidth - 48, 8, Theme.SurfaceRaised, 4, Color.Transparent);
         progressBar = Box(Left + 24, y + 262, Math.Max(8, (BodyWidth - 48) * (float)Controller.Progress), 8, Controller.Failed ? Theme.Danger : Theme.Lime, 4, Color.Transparent);
-        progressPercent = Text($"{Controller.Progress:P0}", Left + 24, y + 294, BodyWidth - 48, 30, 14, Theme.Lime, true);
-        progressDetail = Text(Controller.StatusDetail, Left + 24, y + 335, BodyWidth - 48, Math.Clamp(BodyBottom - 58 - y - 335, 40, 65), 11, Theme.Muted, wrap: true);
+        progressPercent = LiveText($"{Controller.Progress:P0}", Left + 24, y + 294, BodyWidth - 48, 30, 14, Theme.Lime, true);
+        progressDetail = LiveText("", Left + 24, y + 335, BodyWidth - 48, Math.Clamp(BodyBottom - 58 - y - 335, 40, 65), 11, Theme.Muted, wrap: true);
+        SetLiveLabel(progressDetail, Controller.StatusDetail);
         var cancelLabel = update ? "Cancel update" : Controller.MaintenanceOperation == "uninstall" ? "Cancel uninstall" : Controller.MaintenanceOperation == "repair" ? "Cancel repair" : "Cancel installation";
         Action("setup.cancel", Controller.Busy ? cancelLabel : "Back to review", Left + 24, BodyBottom - 48, 184, () => { if (Controller.Busy) Controller.Cancel(); else { Controller.Stage = SetupStage.Review; Controller.Notify(); } });
         Action("setup.logs", Controller.IsWizard ? "Details" : "View activity", Width - 181, BodyBottom - 48, 147, () => { if (Controller.IsWizard) { showWizardDetails = true; Controller.Notify(); } else Controller.Navigate(DesktopPage.Activity); });
