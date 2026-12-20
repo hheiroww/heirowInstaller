@@ -49,14 +49,7 @@ internal static class ApplicationCommands
             { UseShellExecute = false, WorkingDirectory = PackageSafety.ResolveWorkingDirectory(root, configuration.LaunchWorkingDirectory) };
             foreach (var argument in args.ApplicationArguments) start.ArgumentList.Add(argument);
             using var application = Process.Start(start) ?? throw new InvalidOperationException("The application did not start.");
-            var watcher = new ProcessStartInfo(ApplicationUpdater.ResolveExecutable(configuration)) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = root };
-            watcher.ArgumentList.Add("after-exit");
-            void Value(string name, string value) { watcher.ArgumentList.Add(name); watcher.ArgumentList.Add(value); }
-            Value("--config", configurationPath); Value("--application-pid", application.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            Value("--application-start", application.StartTime.ToUniversalTime().Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            foreach (var flag in new[] { "allow-loopback", "isolated" }) if (args.Has(flag)) watcher.ArgumentList.Add("--" + flag);
-            foreach (var option in new[] { "status-file", "prompt-choice", "capture", "prompt-report" }) if (args.Get(option) is { } value) Value("--" + option, value);
-            using var companion = Process.Start(watcher) ?? throw new InvalidOperationException("The optional application updater did not start.");
+            using var companion = StartWatcher(configuration, configurationPath, application, args);
             Console.WriteLine(JsonSerializer.Serialize(new { status = "launched", applicationPid = application.Id, applicationStart = application.StartTime.ToUniversalTime().Ticks, companionPid = companion.Id }, InstallerJson.Options));
             return 0;
         }
@@ -66,6 +59,8 @@ internal static class ApplicationCommands
         var account = OperatingSystem.IsWindows() && UsesInstallerAccount(configuration) ? new RememberedPublisherAccount(AccountOrigin) : null;
         var manual = command == "check-for-updates";
         var showFailure = manual;
+        CompactUpdateProgress? progress = null;
+        InteractiveApplicationUpdate? approved = null;
         var options = new ApplicationLifecycleOptions { AllowLoopback = args.Has("allow-loopback"), NoPrompt = args.Has("no-prompt"),
             ApplicationHost = args.Get("application-host"), StatusPath = Acceptance("status-file", "HEIROWUPDATER_TEST_STATUS_FILE"), DownloadDirectory = args.Get("download-directory"),
             StatusChanged = manualFeedback.ObserveStatus, ManualStatusChangedAsync = manualFeedback.StatusChangedAsync,
@@ -80,18 +75,31 @@ internal static class ApplicationCommands
         };
         async Task<ApplicationUpdateChoice> ConfirmUpdateAsync(ApplicationUpdatePrompt context, CancellationToken cancellation)
         {
+            var profile = context.Application;
+            var feed = context.Update.Feed;
+            var interactive = OperatingSystem.IsWindows() && !profile.Isolated &&
+                InteractiveApplicationUpdate.Requested(command, args, 1, InstallerEngine.IsElevated);
+            var reopen = interactive && profile.SharedRuntime is not null && feed.TargetManifestSha256 is not null &&
+                !UpdaterHostResolver.IsProcessInsideDirectory(profile.InstallDirectory) &&
+                BootstrapProcessTrust.IsTrustedUpdaterProcess(profile, ApplicationUpdater.ResolveExecutable(profile));
             // Scope the approval to processes that predate the warning. Never pass it
             // through the command line or the staged helper to a later process scan.
             var shownAt = DateTime.UtcNow.Ticks;
-            var choice = await NativeUpdatePrompt.ShowAsync(context, PromptChoice(), capture, promptReport, cancellation, configurationPath);
+            var choice = await NativeUpdatePrompt.ShowAsync(context with { ReopenAfterUpdate = reopen }, PromptChoice(), capture, promptReport, cancellation, configurationPath);
+            if (choice == ApplicationUpdateChoice.UpdateNow && interactive)
+            {
+                options.UpdateProgress = progress = new CompactUpdateProgress(profile.Name);
+                if (reopen) approved = new(profile.ProductId, profile.Scope, profile.StateRoot, profile.InstallDirectory,
+                    profile.PublisherKeySha256, feed.Version, feed.TargetManifestSha256!, profile.CookieEnvironmentVariable, profile.TokenEnvironmentVariable);
+            }
             if (choice == ApplicationUpdateChoice.UpdateNow && OperatingSystem.IsWindows() &&
                 !options.NoPrompt && !args.Has("silent") && !configuration.Isolated && context.ApplicationRunning)
             {
                 var target = RunningApplicationTarget.FromConfiguration(context.Application)
                     .WithWaitOnlyExecutables(ApplicationHostRegistry.Paths(context.Application)
                         .Concat(context.HostExecutable is { } host ? [host] : []));
-                await RunningApplications.EnsureClosedAsync(target,
-                    ReviewedApplicationClosure.Once(target, shownAt, options.RunningApplicationsPrompt!), cancellation);
+                var review = ReviewedApplicationClosure.Once(target, shownAt, options.RunningApplicationsPrompt!);
+                options.CloseReviewedApplicationsAsync = ct => RunningApplications.EnsureClosedAsync(target, review, ct);
             }
             return choice;
         }
@@ -101,9 +109,15 @@ internal static class ApplicationCommands
             if (result.Status == "manual-requested") NativeManualUpdateFeedback.TryActivateExisting(configuration, result.ManualRequestId);
             if (result.Handoff is not null)
             {
+                progress?.Report(new("prepare", "", 0, 0));
+                var observe = approved is not null && result.Handoff.ArgumentList.Contains("--owner-pipe") &&
+                    result.Handoff.ArgumentList[0] is "apply-files" or "apply-incremental";
+                if (observe) result.Handoff.ArgumentList.Add("--interactive");
                 using var helper = Process.Start(result.Handoff) ?? throw new InvalidOperationException("Windows did not start the trusted application update helper.");
                 try
                 {
+                    if (observe && helper.StartInfo.RedirectStandardOutput) helper.BeginOutputReadLine();
+                    if (observe && helper.StartInfo.RedirectStandardError) helper.BeginErrorReadLine();
                     // Retain the original named-event handle until the copied helper
                     // acknowledges its own observer, including cold bundle extraction.
                     var deadline = DateTimeOffset.UtcNow.AddSeconds(45);
@@ -117,6 +131,24 @@ internal static class ApplicationCommands
                     {
                         result.Status = "stopped";
                         if (options.StatusPath is { } statusPath) await UpdaterSchedule.WriteJsonAsync(statusPath, result, CancellationToken.None);
+                    }
+                    else if (observe && InteractiveApplicationUpdate.Accepted(result.HandoffReadyPath!))
+                    {
+                        // Retain lifecycle ownership only when this exact helper has explicitly
+                        // acknowledged that it need not wait for the external progress owner.
+                        await UpdaterOwnerHandshake.WaitForAcceptanceAsync(result.Handoff, token);
+                        if (!helper.HasExited) await ApplicationUpdater.MarkHandoffAsync(result.LifecycleStatePath!, helper, token);
+                        var updated = await InteractiveApplicationUpdate.ObserveAsync(helper, result.HandoffReadyPath!, progress!, token);
+                        if (result.StopMonitor!.StopRequested || helper.ExitCode == 130) return 130;
+                        if (helper.ExitCode != 0) return helper.ExitCode;
+                        if (!approved!.Matches(updated)) return updated?.RebootRequired == true ? 3010 : 1;
+                        result.Status = "updated";
+                        result.Available = false;
+                        result.CurrentVersion = approved.Version;
+                        await UpdaterSchedule.WriteJsonAsync(options.StatusPath ?? Path.Combine(ApplicationUpdater.StateDirectory(configuration), "status.json"), result, token);
+                        result.Ownership?.Dispose();
+                        result.Ownership = null;
+                        approved.Reopen(updated, progress!, result.StopMonitor.Token, options.ApplicationHost);
                     }
                     else await ApplicationUpdater.MarkHandoffAsync(result.LifecycleStatePath!, helper, token);
                 }
@@ -141,6 +173,29 @@ internal static class ApplicationCommands
             }
             throw;
         }
+        finally { progress?.Dispose(); }
+    }
+
+    internal static Process StartWatcher(UpdateCompanionConfiguration configuration, string configurationPath, Process application,
+        UpdaterProgram.Arguments? args = null, IDictionary<string, string?>? cleanEnvironment = null)
+    {
+        var watcher = new ProcessStartInfo(ApplicationUpdater.ResolveExecutable(configuration))
+        { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = configuration.InstallDirectory };
+        watcher.ArgumentList.Add("after-exit");
+        void Value(string name, string value) { watcher.ArgumentList.Add(name); watcher.ArgumentList.Add(value); }
+        Value("--config", configurationPath); Value("--application-pid", application.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Value("--application-start", application.StartTime.ToUniversalTime().Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (cleanEnvironment is not null)
+        {
+            watcher.Environment.Clear();
+            foreach (var variable in cleanEnvironment) watcher.Environment[variable.Key] = variable.Value;
+        }
+        if (args is not null)
+        {
+            foreach (var flag in new[] { "allow-loopback", "isolated" }) if (args.Has(flag)) watcher.ArgumentList.Add("--" + flag);
+            foreach (var option in new[] { "status-file", "prompt-choice", "capture", "prompt-report" }) if (args.Get(option) is { } value) Value("--" + option, value);
+        }
+        return Process.Start(watcher) ?? throw new InvalidOperationException("The optional application updater did not start.");
     }
 
     private static bool UsesInstallerAccount(UpdateCompanionConfiguration configuration) =>

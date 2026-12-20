@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using HeirowInstaller.Core;
 
@@ -14,7 +15,8 @@ internal sealed partial class AppController
         if (product?.PublisherKeySha256 is not { } pin || product.IsMsi || product.IsExecutable ||
             !PackageSafety.HashEquals(pin, package.PublisherKeySha256!) ||
             PackageVersion.Parse(package.Manifest.Version).CompareTo(PackageVersion.Parse(product.Version)) <= 0 ||
-            package.Manifest.LegacyMsi is not null || package.Manifest.LegacyExecutable is not null)
+            package.Manifest.LegacyMsi is not null || package.Manifest.LegacyExecutable is not null ||
+            arguments.CompactPreparedUpdate && (product.Isolated != arguments.Isolated || !product.Isolated && !product.RegisteredProduct))
             throw new InvalidDataException("The prepared update no longer matches a signed installation. Check for updates again.");
 
         options.TargetDirectory = product.InstallDirectory;
@@ -22,6 +24,48 @@ internal sealed partial class AppController
         options.RegisterProduct = product.RegisteredProduct;
         options.Features = product.Features.Where(id => package.Manifest.Features.Any(feature =>
             feature.Id.Equals(id, StringComparison.OrdinalIgnoreCase))).ToList();
+    }
+
+    internal const string PreparedReadyVariable = "HEIROWINSTALLER_PREPARED_READY";
+
+    private static EventWaitHandle? OpenPreparedReadyEvent()
+    {
+        if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable(PreparedReadyVariable) is not { } name)
+            return null; // Older applications use the regular interactive running-apps guard.
+        Environment.SetEnvironmentVariable(PreparedReadyVariable, null);
+        const string prefix = @"Local\HeirowInstaller.Prepared.";
+        if (!name.StartsWith(prefix, StringComparison.Ordinal) || name.Length != prefix.Length + 32 ||
+            name[prefix.Length..].Any(c => !char.IsAsciiHexDigitLower(c)))
+            throw new InvalidDataException("The application supplied an invalid update signal.");
+        if (!EventWaitHandle.TryOpenExisting(name, out var ready))
+            throw new OperationCanceledException("The application is no longer waiting for this update.");
+        return ready;
+    }
+
+    private async Task PrepareUpdateHandoffAsync(InstallPlan plan, bool useWorker, CancellationToken token)
+    {
+        if (!plan.IsUpgrade || !plan.Files.Any(file => file.TargetRoot is null &&
+            file.Path.Equals(plan.Manifest.EntryPoint, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("This update does not include the installed application's startup file.");
+
+        using var ready = OpenPreparedReadyEvent();
+        if (useWorker)
+        {
+            await game.OnUiAsync(() => { Status = "Waiting for administrator approval"; Notify(); });
+            // Request UAC while the app is still open. Only the existing authenticated
+            // installation worker may perform a machine-scope update.
+            await ElevatedInstallWorker.PrepareAdministratorAsync(arguments.TrustedPublisherKeySha256, token, plan.Manifest.Id);
+        }
+        if (ready is null) return;
+        await game.OnUiAsync(() => { Status = "Waiting for " + SetupProductName + " to close"; Notify(); });
+        token.ThrowIfCancellationRequested();
+        ready.Set();
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed < TimeSpan.FromSeconds(45) &&
+            TryReadDependency(arguments.WaitForPid!.Value, arguments.WaitForStartTicks, out _, out _))
+            await Task.Delay(150, token);
+        // Never close the supplied PID. If still running, the usual file-based
+        // guard below can ask the user for permission to close affected apps.
     }
 
     // The original user's setup can serve staged dependencies to the existing

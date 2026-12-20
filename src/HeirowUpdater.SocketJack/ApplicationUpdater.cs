@@ -8,7 +8,10 @@ using HeirowInstaller.Core;
 namespace HeirowUpdater.SocketJack;
 
 public enum ApplicationUpdateChoice { UpdateNow, Postpone, ApplicationReopened }
-public sealed record ApplicationUpdatePrompt(UpdateCompanionConfiguration Application, UpdateCheckResult Update, bool ApplicationRunning, string? HostExecutable = null);
+public sealed record ApplicationUpdatePrompt(UpdateCompanionConfiguration Application, UpdateCheckResult Update, bool ApplicationRunning, string? HostExecutable = null)
+{
+    public bool ReopenAfterUpdate { get; init; }
+}
 public sealed class ApplicationLifecycleOptions
 {
     public bool AllowLoopback { get; set; }
@@ -23,6 +26,8 @@ public sealed class ApplicationLifecycleOptions
     public Action<ApplicationLifecycleResult>? StatusChanged { get; set; }
     // Native failure feedback follows a relayed manual request or an approved installation.
     internal Action<bool>? InteractiveStateChanged { get; set; }
+    internal IProgress<InstallProgress>? UpdateProgress { get; set; }
+    internal Func<CancellationToken, Task>? CloseReviewedApplicationsAsync { get; set; }
     /// <summary>Visible feedback for an explicit check, including a check relayed to an existing watcher. Checking feedback must return promptly.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public Func<ApplicationLifecycleResult, CancellationToken, Task>? ManualStatusChangedAsync { get; set; }
@@ -456,7 +461,9 @@ public static class ApplicationUpdater
                 var policy = new UpdaterPolicy { Isolated = configuration.Isolated, TrustedPublisherKeySha256 = configuration.PublisherKeySha256,
                     DownloadDirectory = options.DownloadDirectory ?? Path.Combine(directory, "downloads"), StageForElevation = true };
                 using var current = Process.GetCurrentProcess();
-                var handoff = await Authorized(client => client.PrepareInstallerHandoffAsync(target, check, current.Id, current.StartTime.ToUniversalTime().Ticks, policy, cancellationToken: cancellationToken), allowSignInPrompt: true);
+                var handoff = await Authorized(client => client.PrepareInstallerHandoffAsync(target, check, current.Id, current.StartTime.ToUniversalTime().Ticks, policy, options.UpdateProgress, cancellationToken), allowSignInPrompt: true);
+                // Keep the application available until the signed update has been staged.
+                if (options.CloseReviewedApplicationsAsync is { } close) await close(cancellationToken);
                 if (AppRunning()) await Status("waiting-for-applications", check);
                 var runningTarget = RunningApplicationTarget.FromConfiguration(configuration).WithWaitOnlyExecutables(
                     ApplicationHostRegistry.Paths(configuration).Concat(options.ApplicationHost is { } host ? [host] : []));

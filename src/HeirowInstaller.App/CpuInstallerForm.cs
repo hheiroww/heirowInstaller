@@ -59,6 +59,7 @@ internal sealed partial class CpuInstallerForm : Forms.Form, IInstallerDesktopHo
         Paint += (_, _) => BootstrapReadiness.Signal();
 
         var header = new Forms.TableLayoutPanel { Dock = Forms.DockStyle.Top, Height = 112, Padding = new Forms.Padding(24, 15, 24, 8), ColumnCount = 1, RowCount = 2 };
+        header.Visible = !arguments.CompactPreparedUpdate;
         header.RowStyles.Add(new Forms.RowStyle(Forms.SizeType.Percent, 55));
         header.RowStyles.Add(new Forms.RowStyle(Forms.SizeType.Percent, 45));
         heading.Dock = Forms.DockStyle.Fill;
@@ -97,7 +98,7 @@ internal sealed partial class CpuInstallerForm : Forms.Form, IInstallerDesktopHo
         RenderState();
     }
 
-    string IInstallerDesktopHost.Title { set => Text = value; }
+    string IInstallerDesktopHost.Title { set => Text = arguments.CompactPreparedUpdate ? UpdateTitle : value; }
 
     private AppController CreateController(AppArguments options)
     {
@@ -130,6 +131,9 @@ internal sealed partial class CpuInstallerForm : Forms.Form, IInstallerDesktopHo
         if (arguments.MaintenanceOperation is not null) await Controller.InitializeMaintenanceWizardAsync();
         else if (arguments.RemotePackageUrl is not null) await Controller.OpenRemotePackageAsync();
         else if (arguments.PackagePath is not null) await Controller.OpenPackageAsync(arguments.PackagePath);
+        if (arguments.CompactPreparedUpdate && !closePending && Controller.Manifest is not null && !Controller.Failed &&
+            Controller.LicenseText is null)
+            await ApplyPreparedUpdateAsync();
         ScheduleRefresh();
     }
 
@@ -331,7 +335,8 @@ internal sealed partial class CpuInstallerForm : Forms.Form, IInstallerDesktopHo
     private void RefreshProgress()
     {
         if (IsDisposed || controllerDisposed) return;
-        status.Text = closePending && !controllerExitRequested ? "Canceling safely. Keep this window open while setup rolls back or finishes." : viewError ?? Controller.Status + " — " + Controller.StatusDetail;
+        status.Text = arguments.CompactPreparedUpdate ? UpdateStatus :
+            closePending && !controllerExitRequested ? "Canceling safely. Keep this window open while setup rolls back or finishes." : viewError ?? Controller.Status + " — " + Controller.StatusDetail;
         progress.Style = Controller.Busy && Controller.Progress <= 0 ? Forms.ProgressBarStyle.Marquee : Forms.ProgressBarStyle.Continuous;
         progress.MarqueeAnimationSpeed = Controller.Busy ? 30 : 0;
         progress.Value = (int)Math.Clamp(Controller.Progress * 1000, 0, 1000);

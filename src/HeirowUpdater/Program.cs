@@ -35,7 +35,7 @@ Checks do not install updates. Enable schedules per-user checks at sign-in and e
 --allow-unsigned explicitly permits hash-verified packages without a publisher signature.
 Credentials come from environment variables or the protected current-user installer account and stay origin-bound.
 Protected updates use an existing session when available. Checks do not extend its lifetime.
---interactive remains accepted for compatibility.
+On Windows, update <product-id> --interactive shows progress and reopens a verified application after a signed file update.
 Background, watch, silent and --no-prompt operations never request browser approval.
 """;
     public static async Task<int> RunAsync(string[] args)
@@ -127,7 +127,20 @@ Background, watch, silent and --no-prompt operations never request browser appro
                             if (!parsed.Has("background")) Print(results);
                             return 0;
                         }
-                        if (apply && check.Available) applied = await sessions[target].RunAsync(client => client.ApplyAsync(target, check, policy, progress, cancellation.Token), cancellation.Token);
+                        if (apply && check.Available)
+                        {
+                            var interactive = OperatingSystem.IsWindows() && !policy.AllowUnsigned &&
+                                InteractiveApplicationUpdate.Requested(command, parsed, targets.Count, InstallerEngine.IsElevated);
+                            using var window = interactive ? new CompactUpdateProgress(target.Name) : null;
+                            IProgress<InstallProgress> reporter = window is null ? progress :
+                                new InlineProgress(value => { window.Report(value); progress.Report(value); });
+                            applied = await sessions[target].RunAsync(client => client.ApplyAsync(target, check, policy, reporter, cancellation.Token), cancellation.Token);
+                            if (window is not null && target.StateRoot is { } stateRoot && target.InstallDirectory is { } directory &&
+                                target.PublisherKeySha256 is { } publisher && check.Feed.TargetManifestSha256 is { } digest)
+                                new InteractiveApplicationUpdate(target.ProductId, target.Scope, stateRoot, directory,
+                                    publisher, check.Feed.Version, digest, configuration.CookieEnvironmentVariable ?? target.CookieEnvironmentVariable,
+                                    configuration.TokenEnvironmentVariable ?? target.TokenEnvironmentVariable).Reopen(applied, window, cancellation.Token);
+                        }
                         if (applied is not null) appliedVersions[target.ProductId] = target.CurrentVersion;
                         var needsElevation = check.Available && applied is null && target.Scope == "machine" && !InstallerEngine.IsElevated;
                         results.Add(new { productId = target.ProductId, name = target.Name, currentVersion = previousVersion,

@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Shared/DesktopPlatform.cs" Link="DesktopPlatform.cs" />
+    <Compile Include="../Shared/VerifiedUpdateLaunch.cs" Link="VerifiedUpdateLaunch.cs" />
     <Compile Include="../Shared/ReviewedApplicationClosure.cs" Link="ReviewedApplicationClosure.cs" />
     <ProjectReference Include="../HeirowUpdater.SocketJack/HeirowUpdater.SocketJack.csproj" />
   </ItemGroup>

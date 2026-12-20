@@ -41,15 +41,20 @@ internal static partial class UpdaterProgram
             throw new InvalidDataException("The selected-file lifecycle state belongs to another installation.");
         boundPaths(statusPath, statePath);
         using var maintenance = new ApplicationStopMonitor(configuration, resetForOwner: false, token); token = maintenance.Token;
-        await UpdaterSchedule.WriteJsonAsync(readyPath, new { status = "ready", helperProcessId = Environment.ProcessId }, token);
-        var dependency = await WaitForIncrementalOwnerAsync(args, trustedRuntime, token);
+        var observing = owner.CanObserve(args);
+        await UpdaterSchedule.WriteJsonAsync(readyPath, new { status = "ready", helperProcessId = Environment.ProcessId, observing }, token);
+        // The desktop installer exits during its own update. Its authenticated
+        // medium-integrity helper owns progress and the single post-update launch.
+        using var window = !observing && owner.CanReopenInstaller(args) ? new CompactUpdateProgress(configuration.Name) : null;
+        window?.Report(new("prepare", "", 0, 0));
+        var dependency = observing ? null : await WaitForIncrementalOwnerAsync(args, trustedRuntime, token, exitingInstaller: window is not null);
         var runningTarget = RunningApplicationTarget.FromConfiguration(configuration).WithWaitOnlyExecutables(ApplicationHostRegistry.Paths(configuration)
             .Concat(args.Get("application-host") is { } host ? [host] : []))
             .WithWaitOnlyProcesses(dependency is null ? [] : [dependency]);
         options.RunningApplicationsPrompt = args.Has("no-prompt") ? null :
             (request, cancellation) => NativeUpdatePrompt.ShowRunningApplicationsAsync(request, configuration, profilePath, cancellation);
         var target = UpdaterTarget.FromInstalled(installed, configuration.StateRoot);
-        await using var progress = new IncrementalProgress(statusPath);
+        await using var progress = new IncrementalProgress(statusPath, window);
         using var sessions = await TargetUpdateSessions.CreateAsync([target], new ScheduleConfiguration(), configuration.Isolated, token);
         var result = await owner.ApplyUserAsync(options,
             () => sessions[target].RunAsync(client => client.ApplyPreparedFilesAsync(target, root, options, progress, token, runningTarget), token),
@@ -62,6 +67,10 @@ internal static partial class UpdaterProgram
         await progress.CompleteAsync();
         await ApplicationUpdater.CompleteHandoffAsync(statePath, CancellationToken.None);
         await UpdaterSchedule.WriteJsonAsync(statusPath, new { status = "updated", result }, CancellationToken.None);
+        if (window is not null && !maintenance.StopRequested)
+            new InteractiveApplicationUpdate(id, configuration.Scope, configuration.StateRoot, configuration.InstallDirectory,
+                key, expectedVersion, args.Require("target-manifest-sha256"),
+                configuration.CookieEnvironmentVariable, configuration.TokenEnvironmentVariable).Reopen(result, window, token);
         if (!args.Has("background")) Print(result);
         return result.RebootRequired ? 3010 : 0;
     }

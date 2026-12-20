@@ -19,7 +19,11 @@ internal sealed partial class AppController
             using var self = Process.GetCurrentProcess();
             var start = await updater.PrepareInstallerHandoffAsync(UpdaterTarget.FromInstalled(product, arguments.StateRoot), update,
                 self.Id, self.StartTime.ToUniversalTime().Ticks, new() { Isolated = product.Isolated, StageForElevation = true, DownloadDirectory = FileUpdateStagingRoot() }, Reporter(), token);
-            _ = Process.Start(start) ?? throw new InvalidOperationException("Windows did not start the verified file updater.");
+            // The authenticated external helper owns relaunch after this process exits.
+            if (OperatingSystem.IsWindows() && !InstallerEngine.IsElevated && !product.Isolated && product.Scope == "user" &&
+                product.Id.Equals("heirowinstaller", StringComparison.OrdinalIgnoreCase) && !start.UseShellExecute)
+                start.ArgumentList.Add("--interactive");
+            using var helper = Process.Start(start) ?? throw new InvalidOperationException("Windows did not start the verified file updater.");
             await UpdaterOwnerHandshake.WaitForAcceptanceAsync(start, token);
             await game.OnUiAsync(game.Exit); return null;
         }

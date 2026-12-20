@@ -16,6 +16,17 @@ internal static partial class Program
     [STAThread]
     static int Main(string[] args)
     {
+        if (args is ["--prepared-waiter"]) { Console.ReadLine(); return 0; }
+        if (args.Length == 0 && Path.GetFileName(Environment.ProcessPath) == "prepared-probe.exe")
+        {
+            File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "launched.txt"), "started\n");
+            return 0;
+        }
+        return RunTests(args);
+    }
+
+    static int RunTests(string[] args)
+    {
         if (args.FirstOrDefault() is "--setup-name-carrier" or "--setup-name-intermediate" or "--setup-name-child")
             return RunSetupNameProcess(args);
         string? oldTemp = Environment.GetEnvironmentVariable("TEMP"), oldTmp = Environment.GetEnvironmentVariable("TMP");
@@ -51,6 +62,7 @@ internal static partial class Program
             StreamingRemoteSetup();
             SparseWebSetupWizard();
             PreparedSetupChecks();
+            PreparedUpdateChecks();
             NativeMaintenanceArguments();
             SelfUpdateProductIdentity();
             Wizard();

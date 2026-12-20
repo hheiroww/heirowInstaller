@@ -55,8 +55,9 @@ internal static partial class UpdaterProgram
         }
         using var maintenance = new ApplicationStopMonitor(configuration, resetForOwner: false, token);
         token = maintenance.Token;
-        await UpdaterSchedule.WriteJsonAsync(readyPath, new { status = "ready", helperProcessId = System.Environment.ProcessId }, token);
-        var waitingDependency = await WaitForIncrementalOwnerAsync(args, trustedRuntime, token);
+        var observing = owner.CanObserve(args);
+        await UpdaterSchedule.WriteJsonAsync(readyPath, new { status = "ready", helperProcessId = System.Environment.ProcessId, observing }, token);
+        var waitingDependency = observing ? null : await WaitForIncrementalOwnerAsync(args, trustedRuntime, token);
         var runningTarget = RunningApplicationTarget.FromConfiguration(configuration).WithWaitOnlyExecutables(ApplicationHostRegistry.Paths(configuration)
             .Concat(args.Get("application-host") is { } host ? new[] { host } : []))
             .WithWaitOnlyProcesses(waitingDependency is null ? [] : new[] { waitingDependency });
@@ -92,7 +93,7 @@ internal static partial class UpdaterProgram
         return path;
     }
 
-    private static async Task<RunningApplication?> WaitForIncrementalOwnerAsync(Arguments args, string trustedRuntime, CancellationToken token)
+    private static async Task<RunningApplication?> WaitForIncrementalOwnerAsync(Arguments args, string trustedRuntime, CancellationToken token, bool exitingInstaller = false)
     {
         var pid = int.Parse(args.Require("wait-pid"), CultureInfo.InvariantCulture); var ticks = long.Parse(args.Require("wait-start"), CultureInfo.InvariantCulture);
         if (pid <= 0 || pid == System.Environment.ProcessId || ticks <= 0) throw new InvalidDataException("Invalid updater handoff process identity.");
@@ -102,7 +103,7 @@ internal static partial class UpdaterProgram
             if (previous.StartTime.ToUniversalTime().Ticks != ticks) return null;
             var image = previous.MainModule?.FileName ?? throw new InvalidDataException("The previous update process could not be verified.");
             var dependency = new RunningApplication(pid, ticks, Path.GetFullPath(image), "Previous application updater", Path.GetFullPath(image), "manual", false);
-            if (!TrustedUpdaterImagesMatch(image, trustedRuntime)) return dependency; // Manual-only dependency, never closure authority.
+            if (!exitingInstaller && !TrustedUpdaterImagesMatch(image, trustedRuntime)) return dependency; // Manual-only dependency, never closure authority.
             using var grace = CancellationTokenSource.CreateLinkedTokenSource(token); grace.CancelAfter(TimeSpan.FromSeconds(3));
             try { await previous.WaitForExitAsync(grace.Token); return null; }
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { return dependency; }
@@ -115,8 +116,10 @@ internal static partial class UpdaterProgram
     {
         private readonly Channel<InstallProgress> channel = Channel.CreateBounded<InstallProgress>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest });
         private readonly Task writer;
-        internal IncrementalProgress(string path) => writer = WriteAsync(path);
-        public void Report(InstallProgress value) => channel.Writer.TryWrite(value);
+        private readonly IProgress<InstallProgress>? mirror;
+        internal IncrementalProgress(string path, IProgress<InstallProgress>? mirror = null)
+        { this.mirror = mirror; writer = WriteAsync(path); }
+        public void Report(InstallProgress value) { mirror?.Report(value); channel.Writer.TryWrite(value); }
         private async Task WriteAsync(string path)
         {
             await foreach (var progress in channel.Reader.ReadAllAsync())

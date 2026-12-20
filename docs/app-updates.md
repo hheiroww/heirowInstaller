@@ -111,6 +111,28 @@ Normal close requests preserve an application's own save prompts. A kept-open
 app returns to retry/cancel. Dismissing a current-version result keeps the
 application running and preserves its later automatic check after exit.
 
+On Windows, an explicit single-application update uses a small progress
+window. A successful update can reopen the application in the original
+user session. The updater checks the installed product, version, publisher
+and executable before launching. Canceling, a failed install or a pending
+Windows restart keeps the updater from launching the application. Scheduled
+and bulk updates do not open applications.
+
+An app that prepares a signed website package can use the existing
+`--prepared-package`, `--launch`, `--wait-pid` and `--wait-start` handoff.
+The verified setup checks the existing installation and preserves its
+location, scope and features. It shows progress directly and asks separately
+for any required license acceptance or Windows permission. Fresh installs
+still use setup.
+
+To keep a working session open until setup is ready, the app can create a
+new manual-reset event named `Local\HeirowInstaller.Prepared.` followed by
+32 random lowercase hex digits. Pass the name only in the child environment
+as `HEIROWINSTALLER_PREPARED_READY`. Wait for the event while monitoring
+the setup process. Exit normally only when signaled and safe to close.
+The event is a readiness notification. It does not authorize installation
+or replace checks on the signed package and the running application.
+
 Existing integrations can also use the read-only JSON command below when a companion executable is available:
 
 ```text

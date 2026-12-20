@@ -76,6 +76,15 @@ internal static class Program
                 return result.RebootRequired ? 3010 : 0;
             }
             DesktopPlatform.Initialize();
+#if WINDOWS
+            if (options.CompactPreparedUpdate)
+            {
+                System.Windows.Forms.Application.EnableVisualStyles();
+                using var update = new CpuInstallerForm(options);
+                System.Windows.Forms.Application.Run(update);
+                return update.UpdateExitCode;
+            }
+#endif
             Task? startupCompanion = null;
             InstallerGame? game = null;
             void Hardware()
@@ -238,6 +247,11 @@ internal sealed record AppArguments(string? PackagePath, string? CapturePath, st
     internal WebSetupFileUpdate? VerifiedWebSetupFileUpdate { get; init; }
     internal bool RequiresWebsiteFileSelection { get; init; }
     internal bool WebsiteLocalPackage { get; init; }
+    // Only the signed native setup's in-app update handoff uses the progress window.
+    // Parse already requires the pinned archive, target and scope for prepared updates.
+    internal bool CompactPreparedUpdate => OperatingSystem.IsWindows() && VerifiedBootstrapProductName is not null &&
+        RemotePackageUrl is not null && PreparedPackagePath is not null && Launch && WaitForPid > 0 && WaitForStartTicks > 0 &&
+        !Install && !CloseOnComplete && !DirectX11Child && !Silent && !NoRegister && (StateRoot is null || Isolated);
     internal bool IsWizardInvocation => PackagePath is not null || RemotePackageUrl is not null || MaintenanceProductId is not null;
     internal string? InitialSetupTitle => VerifiedBootstrapProductName is { } name ? name + " Setup" : IsWizardInvocation ? "Application setup" : null;
     internal void ValidatePackageIdentity(PackageReader package)

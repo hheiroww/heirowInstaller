@@ -50,6 +50,7 @@ internal sealed partial class AppController : IDisposable
     internal List<ActivityEntry> Activity { get; } = [];
     internal bool Busy { get; private set; }
     internal bool CheckingUpdates { get; private set; }
+    internal bool ApplyingUpdate { get; private set; }
     internal bool Failed { get; private set; }
     internal string Status { get; private set; } = "Ready when you are";
     internal string StatusDetail { get; private set; } = "Open a package to install, or build one in the workspace.";
@@ -188,7 +189,7 @@ internal sealed partial class AppController : IDisposable
                 WizardArtworkPath = loaded.Artwork;
                 if (IsWizard) game.Title = SetupProductName + " Setup";
                 LicenseText = loaded.License;
-                LicenseAccepted = arguments.AcceptLicense;
+                LicenseAccepted = !arguments.CompactPreparedUpdate && arguments.AcceptLicense;
                 Features.Clear();
                 foreach (var feature in IsPreparedUpdate ? loaded.Plan.Features : loaded.Features) Features.Add(feature);
                 targetDirectory = arguments.TargetDirectory ?? (OriginalInstallerDestination ? "" : loaded.Plan.InstallDirectory);
@@ -333,7 +334,11 @@ internal sealed partial class AppController : IDisposable
             return;
         }
         Begin("Checking installation choices", "Checking the selected features and installation location.");
-        try { await ReplanAsync(); }
+        try
+        {
+            await ReplanAsync();
+            if (arguments.CompactPreparedUpdate) Cancellation!.Token.ThrowIfCancellationRequested();
+        }
         catch (Exception error) { await ErrorAsync("Installation needs attention", error); return; }
         var useWorker = false; var launchAfterWorker = false; InstallOptions options = null!; string packagePath = "";
         await game.OnUiAsync(() =>
@@ -360,6 +365,7 @@ internal sealed partial class AppController : IDisposable
                         RunningApplicationTarget.FromPlan(reviewed), confirmedUtcTicks, PromptRunningApplicationsAsync);
                 if (IsWizard && !IsPreparedUpdate && !arguments.WebsiteLocalPackage && reader.Manifest.SharedPackages is { Count: > 0 })
                     await RestoreAccountAsync(renew: false, Cancellation!.Token);
+                if (arguments.CompactPreparedUpdate) await PrepareUpdateHandoffAsync(plan, useWorker, Cancellation!.Token);
                 await WaitForRequestedProcessAsync(RunningApplicationTarget.FromPlan(plan, IsPreparedUpdate ? "update" : "install", options.Isolated), Cancellation!.Token);
                 if (useWorker)
                     return await ElevatedInstallWorker.InstallAsync(packagePath, plan, options,
@@ -540,6 +546,13 @@ internal sealed partial class AppController : IDisposable
     internal async Task ApplyUpdateAsync()
     {
         if (Update is not { Available: true } update || SelectedProduct is not { } product || Busy) return;
+        if (product.Id != update.Feed.ProductId || product.Version != update.CurrentVersion)
+        {
+            Update = null;
+            End("Check for updates again", "The selected installation has changed.");
+            return;
+        }
+        ApplyingUpdate = true;
         Begin("Downloading update", $"{product.Name} {update.Feed.Version}");
         try
         {
@@ -547,13 +560,13 @@ internal sealed partial class AppController : IDisposable
             {
                 var selectedResult = await ApplySelectedFileUpdateAsync(product, update, Cancellation!.Token);
                 if (selectedResult is null) return;
-                await RefreshInstalledAsync();
-                await game.OnUiAsync(() => { Update = null; End(selectedResult.RebootRequired ? "Update installed · restart required" : "Update installed", $"{product.Name} {update.Feed.Version} is ready."); CloseCompletedChild(selectedResult.RebootRequired); });
+                await CompleteSelectedUpdateAsync(product, update.Feed, selectedResult, update.Feed.TargetManifestSha256);
                 return;
             }
             await RestoreAccountAsync(renew: false, Cancellation!.Token);
             using var client = CreateUpdateClient();
-            var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "heirowInstaller", "Downloads");
+            var directory = arguments.Isolated ? FileUpdateStagingRoot() :
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "heirowInstaller", "Downloads");
             var download = await client.DownloadAsync(update.Feed, directory, Reporter(), Cancellation!.Token);
             if (DesktopUpdateHandoff.IsRunningProduct(product))
             {
@@ -562,16 +575,53 @@ internal sealed partial class AppController : IDisposable
                 return;
             }
             InstallResult result;
+            var digest = update.Feed.TargetManifestSha256;
+            if (product.PublisherKeySha256 is not null && (update.Feed.PackageType == "hinst" ||
+                update.Feed.PackageType == "exe" && PackageReader.HasEmbeddedPackage(download)))
+            {
+                using var package = PackageReader.Open(download);
+                package.VerifySignature(product.PublisherKeySha256, true);
+                digest = package.ReadSignedManifestSha256();
+            }
             if (NeedsMaintenanceElevation(product))
             {
                 await game.OnUiAsync(() => { Status = "Installing update"; StatusDetail = "Windows will request administrator access."; Notify(); });
                 result = await DesktopElevatedUpdate.InstallAsync(download, update.Feed, product, OptionsFor(product), Reporter(), Cancellation.Token);
             }
             else result = await client.ApplyAsync(download, update.Feed, OptionsFor(product), Reporter(), Cancellation.Token);
-            await RefreshInstalledAsync();
-            await game.OnUiAsync(() => { Update = null; End(result.RebootRequired ? "Update installed · restart required" : "Update installed", $"{product.Name} {update.Feed.Version} is ready."); CloseCompletedChild(result.RebootRequired); });
+            await CompleteSelectedUpdateAsync(product, update.Feed, result, digest);
         }
         catch (Exception error) { await ErrorAsync("Update stopped", error); }
+        finally { ApplyingUpdate = false; }
+    }
+
+    private async Task CompleteSelectedUpdateAsync(InstalledProduct product, UpdateFeed feed, InstallResult result, string? digest)
+    {
+        await RefreshInstalledAsync();
+        var detail = $"{product.Name} {feed.Version} is ready.";
+        if (OperatingSystem.IsWindows() && !product.Isolated && !result.RebootRequired && !product.IsMsi && !product.IsExecutable &&
+            product.PublisherKeySha256 is { } publisher && digest is not null)
+        {
+            var token = Cancellation!.Token;
+            await game.OnUiAsync(() => { Status = "Opening " + product.Name; StatusDetail = "Checking the updated application."; Notify(); });
+            try
+            {
+                if (!await Task.Run(() => InstalledApplicationLaunch.ReopenUpdate(result, product.Id, feed.Version, product.Scope,
+                    product.InstallDirectory, arguments.StateRoot, publisher, digest, isolated: false, token)))
+                    detail = $"{product.Name} was updated. Open it from your Windows account.";
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or
+                InvalidDataException or CryptographicException or JsonException or ArgumentException or System.ComponentModel.Win32Exception)
+            {
+                detail = $"{product.Name} was updated but could not open automatically. " + error.Message;
+            }
+        }
+        await game.OnUiAsync(() =>
+        {
+            Update = null;
+            End(result.RebootRequired ? "Update installed · restart required" : "Update installed", detail);
+            CloseCompletedChild(result.RebootRequired);
+        });
     }
 
     private string DefaultSetupPath(string runtime) => Path.Combine(Settings.DefaultOutputDirectory, "application-Setup" + StandaloneInstallerBuilder.SetupExtension(runtime));

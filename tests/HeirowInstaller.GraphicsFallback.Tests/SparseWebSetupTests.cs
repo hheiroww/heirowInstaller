@@ -110,6 +110,38 @@ internal static partial class Program
                 "Retry reopens the signed sparse path without falling back to full setup");
             Hidden(form);
         }
+
+        // Reuse the local signed releases for the Installed Apps action. Unlike a
+        // website setup, this action has already received explicit update consent.
+        InstallSparseFixture(fresh, basePackage.Package);
+        foreach (var (installation, type) in new[] { (fresh, "hinst"), (rejected, "hfiles") })
+        {
+            using var form = NewForm(Arguments(installation) with { PackagePath = null, SelfUpdateSmokeFeed = updateUrl });
+            var controller = form.Controller;
+            controller.SelectedProduct = InstallerEngine.ListInstalled(installation.State).Single();
+            var offer = new UpdateCheckResult
+            {
+                Available = true, CurrentVersion = controller.SelectedProduct.Version,
+                Feed = new()
+                {
+                    ProductId = installation.Id, Version = "2.0.0", PackageType = type, InstallerUrl = service.Url("application.hinst"),
+                    Sha256 = PackageSafety.HashFile(targetPackage), Size = new FileInfo(targetPackage).Length,
+                    ManifestUrl = service.Url("2.0.0/manifest.json"), FilesUrl = service.Url("2.0.0/files.zip"),
+                    TargetManifestSha256 = type == "hfiles" ? service.ManifestSha256 : null
+                }
+            };
+            typeof(AppController).GetProperty("Update", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(controller, offer);
+            var before = service.Requests;
+            var pending = controller.ApplyUpdateAsync();
+            Check(controller.ApplyingUpdate && controller.Busy && !controller.IsWizard, "selected " + type + " update starts inline");
+            Pump(form, pending);
+            Check(!controller.Failed && !controller.ApplyingUpdate && controller.Update is null && controller.SelectedProduct?.Version == "2.0.0" &&
+                File.ReadAllText(Path.Combine(installation.Target, "app.txt")) == "signed sparse upgrade" &&
+                service.Requests == (type == "hfiles" ? (before.Full, before.Manifest + 1, before.Subset + 1) :
+                    (before.Full + 1, before.Manifest, before.Subset)),
+                $"selected {type} update completes without setup or a second download ({controller.Status} / {controller.StatusDetail})");
+        }
     }
 
     private static string BuildSparseRelease(Fixture original, string version, string contents, string updateUrl)

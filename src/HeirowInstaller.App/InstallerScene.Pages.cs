@@ -53,8 +53,11 @@ internal sealed partial class InstallerScene
         Text(selectedProduct.IsMsi || selectedProduct.IsExecutable ? "Application location is managed by its original setup." : selectedProduct.InstallDirectory, x + 20, 430, width - 40, 45, 9, Theme.Muted, wrap: true);
         var actionWidth = width - 40;
         var ay = Math.Max(493, BodyBottom - 198);
-        Action("installed.update", Controller.Update is { Available: true } update && update.Feed.ProductId == selectedProduct.Id ? "Install update " + update.Feed.Version : "Check for updates", x + 20, ay, actionWidth,
-            () => { if (Controller.Update is { Available: true } candidate && candidate.Feed.ProductId == selectedProduct.Id) _ = Controller.ApplyUpdateAsync(); else _ = Controller.CheckUpdatesAsync(); }, true, !Controller.Busy);
+        if (Controller.Busy && Controller.ApplyingUpdate)
+            Action("installed.cancelUpdate", "Cancel update", x + 20, ay, actionWidth, Controller.Cancel);
+        else
+            Action("installed.update", Controller.Update is { Available: true } update && update.Feed.ProductId == selectedProduct.Id ? "Install update " + update.Feed.Version : "Check for updates", x + 20, ay, actionWidth,
+                () => { if (Controller.Update is { Available: true } candidate && candidate.Feed.ProductId == selectedProduct.Id) _ = Controller.ApplyUpdateAsync(); else _ = Controller.CheckUpdatesAsync(); }, true, !Controller.Busy);
         var canRepair = true; var canUninstall = true;
         if (selectedProduct.IsExecutable)
         {

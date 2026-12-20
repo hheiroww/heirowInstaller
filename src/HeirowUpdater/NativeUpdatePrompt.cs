@@ -372,7 +372,8 @@ internal static class NativeUpdatePrompt
             else Label(failure ? "You can check again from the app when you are ready." : context.ApplicationRunning ? "If apps are open, you can close them or cancel before installation." : "The app is closed. Your download is verified before installation.", 32, 387, 710, 26, 9.5f, Muted);
             if (!failure) Action("postpone", "Postpone 24 hours", 31, 435, 218, Muted, false, () => game.Choose(ApplicationUpdateChoice.Postpone));
             else if (game.DownloadPage is not null) Action("postpone", "Open download page  ↗", 31, 435, 270, Muted, false, game.OpenDownloadPage);
-            Action("update", failure ? "Close" : "Update now  →", 514, 435, 235, failure ? Orange : Lime, true, () => game.Choose(ApplicationUpdateChoice.UpdateNow));
+            Action("update", failure ? "Close" : context.ReopenAfterUpdate ? "Update and reopen  →" : "Update now  →",
+                514, 435, 235, failure ? Orange : Lime, true, () => game.Choose(ApplicationUpdateChoice.UpdateNow));
         }
         private static string Font(float points, bool bold = false) => ContentContainer.SystemFontName("Segoe UI", bold ? 600 : 400, points);
         private T Add<T>(T element) where T : SceneElement { element.Margin = new Thickness((int)element.Position.X, (int)element.Position.Y, 0, 0); root.Children.Add(element); return element; }

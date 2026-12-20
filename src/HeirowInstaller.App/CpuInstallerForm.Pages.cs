@@ -19,6 +19,12 @@ internal sealed partial class CpuInstallerForm
             ClearOwnedControls(body);
             ClearOwnedControls(footer);
             controls.Clear();
+            if (arguments.CompactPreparedUpdate)
+            {
+                RenderPreparedUpdate();
+                RefreshProgress();
+                return;
+            }
             var manifest = Controller.Manifest;
             heading.Text = Controller.SetupProductName is { } name
                 ? Controller.IsWebSetupFileUpdate ? "Update " + name : name + " Setup"

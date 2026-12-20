@@ -60,6 +60,7 @@ internal sealed partial class AcceptanceSuite
             ,("maintenance politely stops only the app-local updater before replacing or removing its files", CompanionMaintenance)
             ,("exact backend registrations route Windows Settings maintenance and reject stale staged updates", BackendRegistrations)
             ,("manual update feedback correlates direct, relayed, busy, coalesced and failed checks while automatic and headless checks stay quiet", ManualUpdateFeedback)
+            ,("interactive update progress and relaunch require one approved, successful, verified application", InteractiveUpdate)
             ,("shared updater files are verified, reused across apps, scoped and removed only by their owning references", SharedUpdaterRuntimes)
             ,("current application session snapshots replace stale credentials without leaking across origins or persisted state", SessionSnapshots)
             ,("the bounded in-memory session relay mutually verifies peers and rejects stale, malformed and wrong-bound requests", SessionRelay)

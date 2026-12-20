@@ -11,6 +11,8 @@ internal static partial class UpdaterProgram
         private readonly IDisposable? ambient;
         private readonly int pid;
         private readonly long start;
+        private bool verifiedSharedOwner;
+        private bool verifiedInstallerOwner;
         private HandoffOwnerScope(UpdaterOwnerHandshake.AuthenticatedOwner? handshake, int pid, long start)
         { this.handshake = handshake; user = handshake?.User; this.pid = pid; this.start = start; if (OperatingSystem.IsWindows()) ambient = user?.Enter(); }
 
@@ -32,7 +34,17 @@ internal static partial class UpdaterProgram
             if (!OperatingSystem.IsWindows() || user is null) return;
             // The dedicated fixture never has administrative authority or another account's token.
             if (configuration.Isolated && !InstallerEngine.IsElevated && !user.IsDifferentAccount) return;
-            if (BootstrapProcessTrust.IsTrustedUpdaterOwner(pid, start, configuration, runtime)) return;
+            if (BootstrapProcessTrust.IsTrustedUpdaterOwner(pid, start, configuration, runtime))
+            {
+                verifiedSharedOwner = !configuration.Isolated && configuration.SharedRuntime is not null &&
+                    Path.GetFileName(user.ProcessImagePath).Equals("heirowUpdater.exe", StringComparison.OrdinalIgnoreCase) &&
+                    !UpdaterHostResolver.IsProcessInsideDirectory(configuration.InstallDirectory, user.ProcessImagePath);
+                verifiedInstallerOwner = !configuration.Isolated && configuration.SharedRuntime is not null &&
+                    configuration.Scope == "user" && configuration.ProductId == "heirowinstaller" &&
+                    !InstallerEngine.IsElevated && !user.IsDifferentAccount &&
+                    Path.GetFileName(user.ProcessImagePath).Equals("heirowInstaller.exe", StringComparison.OrdinalIgnoreCase);
+                return;
+            }
             var image = user.ProcessImagePath;
             using var package = PackageReader.Open(InstallerEngine.ListInstalled(configuration.StateRoot).Single(item => item.Id == configuration.ProductId && item.Scope == configuration.Scope).PackagePath);
             package.VerifySignature(configuration.PublisherKeySha256, true);
@@ -42,6 +54,14 @@ internal static partial class UpdaterProgram
                 throw new InvalidDataException("The initiating process is not this application's signed updater or owned executable.");
         }
         internal Task AcceptAsync(CancellationToken token) => handshake?.AcceptAsync(token) ?? Task.CompletedTask;
+
+        // Only the authenticated external updater may stay alive to display progress.
+        // An application PID supplied by a caller is still a wait-only dependency.
+        internal bool CanObserve(Arguments args) => verifiedSharedOwner && InteractiveOwner(args);
+        internal bool CanReopenInstaller(Arguments args) => verifiedInstallerOwner && InteractiveOwner(args);
+        private bool InteractiveOwner(Arguments args) => args.Has("interactive") && !args.Has("silent") && !args.Has("no-prompt") &&
+            args.Require("wait-pid") == pid.ToString(CultureInfo.InvariantCulture) &&
+            args.Require("wait-start") == start.ToString(CultureInfo.InvariantCulture);
 
         internal async Task<InstallResult> ApplyUserAsync(InstallOptions options, Func<Task<InstallResult>> apply,
             Func<Task<bool>> administrativeRequirements)

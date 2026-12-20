@@ -42,6 +42,14 @@ internal sealed partial class AppController
         var updaterEnabled = !IsPreparedUpdate && Plan!.UpdateCompanionEnabled;
         return Task.Run(() =>
         {
+            if (arguments.CompactPreparedUpdate)
+            {
+                if (!InstalledApplicationLaunch.ReopenUpdate(result, manifest.Id, manifest.Version, arguments.Scope!, arguments.TargetDirectory!,
+                    arguments.StateRoot, arguments.TrustedPublisherKeySha256!, verifiedPlanningPackage!.ReadSignedManifestSha256(),
+                    arguments.Isolated, Cancellation!.Token))
+                    throw new InvalidDataException("The update finished. The application could not be opened safely. Open it from your Windows account.");
+                return;
+            }
             var product = InstallerEngine.ListInstalled(arguments.StateRoot).SingleOrDefault(x => x.Id == manifest.Id && x.Version == result.Version &&
                 Path.GetFullPath(x.InstallDirectory).Equals(Path.GetFullPath(result.InstallDirectory), StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidDataException("The installed application receipt is unavailable. Repair the application before opening it.");
