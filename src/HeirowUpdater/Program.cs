@@ -346,6 +346,7 @@ Background, watch, silent and --no-prompt operations never request browser appro
             TargetDirectory = args.Get("target"), StateRoot = args.Get("state-root"), Scope = args.Get("scope"),
             TrustedPublisherKeySha256 = key, RequireSignature = key is not null || !args.Has("allow-unsigned"),
             Features = prior?.Features, Silent = true, Launch = false, InstallerPath = args.Get("maintenance-host"),
+            RetainInstalledMaintenanceHost = true,
             RegisterProduct = prior?.RegisteredProduct ?? true, Isolated = args.Has("isolated"), LogPath = args.Get("log"),
             CompanionStopAlreadyHandled = lifecycle is not null, RunningApplicationsPrompt = runningPrompt
         }, null, token);

@@ -776,6 +776,17 @@ public sealed partial class InstallerEngine
 
     private static string? CacheUninstaller(InstallOptions options, string cache, InstallTransaction transaction, string scope, PackageManifest manifest, InstalledProduct? previous)
     {
+        // A companion started from a native desktop inherits that desktop's launcher
+        // identity. Neither the updater nor its sibling CLI is the desktop's signed
+        // maintenance host. Keep the receipt-bound carrier under the product lock.
+        if (OperatingSystem.IsWindows() && options.RetainInstalledMaintenanceHost &&
+            Environment.GetEnvironmentVariable(BootstrapWorkerPromotion.LauncherVariable) is not null && manifest.FormatVersion >= 2 &&
+            manifest.NativeMigration is null && previous is { PublisherKeySha256: { } pin } &&
+            (previous.RegisteredProduct || previous.UninstallerPath is not null))
+        {
+            var host = previous.UninstallerPath ?? throw new InvalidDataException("The registered maintenance host is missing.");
+            return SharedInstallerHost.Validate(host, scope, Path.GetDirectoryName(cache)!, options.Isolated, pin, manifest.Id);
+        }
         var source = options.InstallerPath;
         if (source is null)
         {

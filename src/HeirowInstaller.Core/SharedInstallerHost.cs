@@ -68,6 +68,9 @@ public static class SharedInstallerHost
 
     /// <summary>Read-only validation for receipt-bound shared maintenance paths.</summary>
     public static string Validate(string path, string scope, string stateRoot, bool isolated)
+        => Validate(path, scope, stateRoot, isolated, null, null);
+
+    internal static string Validate(string path, string scope, string stateRoot, bool isolated, string? publisherPin, string? productId)
     {
         path = Path.GetFullPath(path); PackageSafety.EnsureNoReparsePoints(path);
         var parent = Path.GetDirectoryName(path); var hash = Path.GetFileName(parent) ?? "";
@@ -77,22 +80,25 @@ public static class SharedInstallerHost
         using var protection = Guard(scope, stateRoot, isolated, create: false);
         if (!File.Exists(path) || BundleBuilder.LauncherLength(path) is < 64 or > 512L * 1024 * 1024 || !PackageSafety.HashEquals(PackageSafety.HashFile(path), hash))
             throw new CryptographicException("The shared maintenance host failed its content binding.");
-        RequireMaintenanceHost(path);
+        RequireMaintenanceHost(path, publisherPin, productId);
         return path;
     }
 
-    internal static void RequireMaintenanceHost(string path)
+    internal static void RequireMaintenanceHost(string path, string? publisherPin = null, string? productId = null)
     {
         try { StandaloneRuntimeInspector.RequireEmbeddedRuntime(path); return; }
         catch (InvalidDataException) { }
         // Native bootstraps carry a signed descriptor instead of a .NET bundle.
         // Retain the entire carrier so maintenance can recover its exact shared closure.
-        var binding = WebBootstrapBindings.Read(path);
+        var binding = WebBootstrapBindings.Read(path, publisherPin);
         using var document = JsonDocument.Parse(binding.DescriptorBytes);
         var descriptor = document.RootElement;
         if (descriptor.GetProperty("hostKind").GetString() != "installer" ||
             descriptor.GetProperty("hostEntryPoint").GetString() != "heirowInstaller.exe")
             throw new InvalidDataException("Maintenance requires an installer bootstrap.");
+        if (productId is not null && descriptor.TryGetProperty("applicationPackage", out var application) && application.ValueKind != JsonValueKind.Null &&
+            !string.Equals(descriptor.GetProperty("productId").GetString(), productId, StringComparison.OrdinalIgnoreCase))
+            throw new CryptographicException("The signed maintenance host belongs to a different application.");
     }
 
     private static IDisposable? Guard(string scope, string stateRoot, bool isolated, bool create)

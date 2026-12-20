@@ -316,6 +316,9 @@ public sealed class InstallOptions
     public bool Launch { get; set; }
     public string? LogPath { get; set; }
     public string? InstallerPath { get; set; }
+    /// <summary>Companion updates reuse the installed product's verified maintenance host, never a sibling apphost.</summary>
+    [JsonIgnore]
+    public bool RetainInstalledMaintenanceHost { get; set; }
     public List<string> LegacyArguments { get; set; } = [];
     public bool RequireSignature { get; set; }
     public string? TrustedPublisherKeySha256 { get; set; }

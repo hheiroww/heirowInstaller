@@ -186,7 +186,7 @@ public sealed partial class SocketJackUpdater : IDisposable
             TargetDirectory = target.InstallDirectory, StateRoot = target.StateRoot, Scope = target.Scope,
             Features = target.Features, Silent = true, Launch = false, Isolated = policy.Isolated, LogPath = policy.LogPath,
             TrustedPublisherKeySha256 = key, RequireSignature = key is not null || !policy.AllowUnsigned,
-            InstallerPath = FindInstaller()
+            InstallerPath = FindInstaller(), RetainInstalledMaintenanceHost = true
         }, progress, cancellationToken);
         target.CurrentVersion = update.Feed.Version;
         return result;

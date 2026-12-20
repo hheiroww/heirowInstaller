@@ -75,6 +75,7 @@ internal sealed partial class AcceptanceSuite
             ,("the shared native updater applies signed file data and rejects wrong root, digest, base and tampering before mutation", NativeIncrementalHandoff)
             ,("selected-file SDK negotiation and the real native helper apply sparse ZIPs without a full repair archive", NativeFileSelectionHandoff)
             ,("shared GUI maintenance pooling strips application overlays and reuses only verified immutable prefixes", SharedMaintenanceHosts)
+            ,("desktop companion upgrades retain the verified maintenance host and reject substituted carriers", DesktopCompanionMaintenance)
             ,("actual native watcher processes receive the current app cookie and explicit sign-out without a browser or credential persistence", NativeSessionRelay)
             ,("generic CLI, check-all, apply and handoff enforce the installed signed file-update policy before any full-installer download", GenericFileUpdatePolicy)
             ,("update checks cancel stalled headers and bodies at their deadline and preserve user cancellation", UpdateCheckDeadlines)
