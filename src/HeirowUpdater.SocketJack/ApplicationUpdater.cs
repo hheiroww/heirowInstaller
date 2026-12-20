@@ -27,7 +27,7 @@ public sealed class ApplicationLifecycleOptions
     // Native failure feedback follows a relayed manual request or an approved installation.
     internal Action<bool>? InteractiveStateChanged { get; set; }
     internal IProgress<InstallProgress>? UpdateProgress { get; set; }
-    internal Func<CancellationToken, Task>? CloseReviewedApplicationsAsync { get; set; }
+    internal Func<UpdateProcessGuard, CancellationToken, Task>? CloseReviewedApplicationsAsync { get; set; }
     /// <summary>Visible feedback for an explicit check, including a check relayed to an existing watcher. Checking feedback must return promptly.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public Func<ApplicationLifecycleResult, CancellationToken, Task>? ManualStatusChangedAsync { get; set; }
@@ -458,17 +458,19 @@ public static class ApplicationUpdater
                 options.InteractiveStateChanged?.Invoke(true);
                 if (!StillInstalled()) return await Status("application-removed");
                 await Status("downloading", check);
+                var guard = UpdateProcessGuard.None;
                 var policy = new UpdaterPolicy { Isolated = configuration.Isolated, TrustedPublisherKeySha256 = configuration.PublisherKeySha256,
+                    ReviewGuard = verified => guard = verified,
                     DownloadDirectory = options.DownloadDirectory ?? Path.Combine(directory, "downloads"), StageForElevation = true };
                 using var current = Process.GetCurrentProcess();
                 var handoff = await Authorized(client => client.PrepareInstallerHandoffAsync(target, check, current.Id, current.StartTime.ToUniversalTime().Ticks, policy, options.UpdateProgress, cancellationToken), allowSignInPrompt: true);
                 // Keep the application available until the signed update has been staged.
-                if (options.CloseReviewedApplicationsAsync is { } close) await close(cancellationToken);
+                if (options.CloseReviewedApplicationsAsync is { } close) await close(guard, cancellationToken);
                 if (AppRunning()) await Status("waiting-for-applications", check);
                 var runningTarget = RunningApplicationTarget.FromConfiguration(configuration).WithWaitOnlyExecutables(
                     ApplicationHostRegistry.Paths(configuration).Concat(options.ApplicationHost is { } host ? [host] : []));
                 if (check.Feed.PackageType != "hfiles")
-                    await RunningApplications.EnsureClosedAsync(runningTarget,
+                    await guard.EnsureClosedAsync(runningTarget,
                         options.NoPrompt ? null : options.RunningApplicationsPrompt, cancellationToken);
                 void HandoffValue(string name, string value) { if (!handoff.ArgumentList.Contains(name)) { handoff.ArgumentList.Add(name); handoff.ArgumentList.Add(value); } }
                 HandoffValue("--lifecycle-config", configurationPath); HandoffValue("--lifecycle-state", statePath);

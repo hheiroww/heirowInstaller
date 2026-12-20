@@ -99,7 +99,7 @@ internal static class ApplicationCommands
                     .WithWaitOnlyExecutables(ApplicationHostRegistry.Paths(context.Application)
                         .Concat(context.HostExecutable is { } host ? [host] : []));
                 var review = ReviewedApplicationClosure.Once(target, shownAt, options.RunningApplicationsPrompt!);
-                options.CloseReviewedApplicationsAsync = ct => RunningApplications.EnsureClosedAsync(target, review, ct);
+                options.CloseReviewedApplicationsAsync = (guard, ct) => guard.EnsureClosedAsync(target, review, ct);
             }
             return choice;
         }

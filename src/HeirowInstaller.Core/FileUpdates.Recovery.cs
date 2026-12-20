@@ -11,7 +11,7 @@ public sealed partial class FileTransactionRecoveryContext
         if (!PackageSafety.HashEquals(IncrementalPackageIO.Hash(cached.ReadManifestBytes()), stage.BaseManifestSha256))
             throw new CryptographicException("The file-update base metadata changed.");
         var derived = Create(plan, previous, options, cached.Manifest, stage.BaseManifestSha256, stage.Metadata.ManifestSha256,
-            stage.Metadata.PublisherKeySha256, true, stage.Metadata.Manifest);
+            stage.Metadata.PublisherKeySha256, true, stage.Metadata.Manifest, stage.RequestedPaths);
         var files = new List<FileRecoveryTarget>();
         var owned = previous.Files.ToDictionary(file => file.Path, StringComparer.OrdinalIgnoreCase);
         foreach (var file in derived.Files)
@@ -39,7 +39,7 @@ public sealed partial class FileTransactionRecoveryContext
             ProductId = derived.ProductId, StateRoot = derived.StateRoot, InstallDirectory = derived.InstallDirectory,
             Scope = derived.Scope, PublisherKeySha256 = derived.PublisherKeySha256, BaseManifestSha256 = derived.BaseManifestSha256,
             TargetManifestSha256 = derived.TargetManifestSha256, BaseVersion = derived.BaseVersion, TargetVersion = derived.TargetVersion,
-            RequireExactBase = true, Isolated = derived.Isolated, Applications = derived.Applications, Files = files
+            RequireExactBase = true, Isolated = derived.Isolated, Applications = derived.Applications, UpdateGuard = derived.UpdateGuard, Files = files
         };
         result.Validate(); return result;
     }

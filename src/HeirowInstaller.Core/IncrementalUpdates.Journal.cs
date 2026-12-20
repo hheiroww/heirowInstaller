@@ -62,7 +62,8 @@ public static class FileTransactionRecovery
                 {
                     if (!FileTransactionJournal.SameIdentity(owner, context, includeBase: true) || owner.BindingSha256 != context.BindingHash)
                         throw new CryptographicException("Interrupted update ownership differs from the caller's verified base/target file context. Recovery files were preserved.");
-                    foreach (var target in context.Applications) await RunningApplications.EnsureClosedAsync(target, prompt, cancellationToken);
+                    using var held = context.UpdateGuard.Hold(events.Files.Select(file => file.Destination));
+                    foreach (var target in context.Applications) await RunningApplications.EnsureClosedAsync(held.Filter(target), prompt, cancellationToken);
                     var uncertain = events.HasExternalMetadata && recoverVerifiedSdkMetadata is null;
                     foreach (var operation in events.Files.AsEnumerable().Reverse())
                     {

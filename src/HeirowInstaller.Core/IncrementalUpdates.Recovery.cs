@@ -22,6 +22,8 @@ public sealed partial class FileTransactionRecoveryContext
     public IReadOnlyList<FileRecoveryTarget> Files { get; init; } = [];
     [JsonIgnore]
     public IReadOnlyList<RunningApplicationTarget> Applications { get; init; } = [];
+    [JsonIgnore]
+    internal UpdateProcessGuard UpdateGuard { get; init; } = UpdateProcessGuard.None;
 
     /// <summary>Derives targets from an already verified package/plan and the engine's validated receipt, never a journal.</summary>
     public static FileTransactionRecoveryContext ForInstall(PackageReader package, InstallPlan plan, InstalledProduct? previous,
@@ -78,7 +80,8 @@ public sealed partial class FileTransactionRecoveryContext
     }
 
     private static FileTransactionRecoveryContext Create(InstallPlan plan, InstalledProduct? previous, InstallOptions options,
-        PackageManifest? oldManifest, string? baseDigest, string targetDigest, string? publisherPin, bool requireExactBase, PackageManifest signedTarget)
+        PackageManifest? oldManifest, string? baseDigest, string targetDigest, string? publisherPin, bool requireExactBase, PackageManifest signedTarget,
+        IReadOnlyList<string>? requestedPaths = null)
     {
         var manifest = plan.Manifest;
         if (oldManifest is not null) PayloadDestinations.ValidateUpgrade(oldManifest, manifest);
@@ -153,6 +156,7 @@ public sealed partial class FileTransactionRecoveryContext
             PublisherKeySha256 = publisherPin, BaseManifestSha256 = baseDigest,
             TargetManifestSha256 = targetDigest, BaseVersion = previous?.Version,
             TargetVersion = manifest.Version, RequireExactBase = requireExactBase, Isolated = options.Isolated,
+            UpdateGuard = UpdateProcessGuard.Create(previous, oldManifest, signedTarget, publisherPin, plan.Features, requestedPaths),
             Applications = oldManifest is null ? [RunningApplicationTarget.FromPlan(plan, "recover update", options.Isolated)]
                 : [RunningApplicationTarget.FromManifest(oldManifest, installRoot, "recover update", previous!.Features, previous.Scope, previous.Isolated), RunningApplicationTarget.FromPlan(plan, "recover update", options.Isolated)],
             Files = files.Values.OrderBy(file => file.Location + ":" + file.Path, StringComparer.OrdinalIgnoreCase).ToArray()

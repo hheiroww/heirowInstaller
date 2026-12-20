@@ -349,7 +349,7 @@ Background, watch, silent and --no-prompt operations never request browser appro
             target = target.WithWaitOnlyExecutables((lifecycle is null ? [] : ApplicationHostRegistry.Paths(lifecycle))
                 .Concat(extraHost is null ? [] : new[] { extraHost }))
                 .WithWaitOnlyProcesses(waitingDependency is null ? [] : new[] { waitingDependency });
-            await RunningApplications.EnsureClosedAsync(target, runningPrompt, token);
+            await UpdateProcessGuard.ForPackage(prior, package, prior?.Features ?? []).EnsureClosedAsync(target, runningPrompt, token);
         }
         if (!PackageSafety.HashEquals(PackageSafety.HashFile(path), args.Require("sha256")))
             throw new System.Security.Cryptography.CryptographicException("Staged update changed while applications were closing.");

@@ -191,7 +191,10 @@ public sealed partial class InstallerEngine
         var coordinatedMsi = package.Manifest.LegacyMsi is not null && plan.Scope == "machine" && !options.Isolated &&
             InstalledServiceMaintenance.Applies(FindInstalled(plan.Manifest.Id, options, plan.Scope));
         if (!coordinatedMsi && package.Manifest.SharedPackages?.Any(dependency => dependency.Feature is null || plan.Features.Contains(dependency.Feature, StringComparer.OrdinalIgnoreCase)) != true)
-            await EnsureApplicationsClosedAsync(plan, options, "install", progress, cancellationToken);
+        {
+            using var preflight = UpdateProcessGuard.ForPackage(FindInstalled(plan.Manifest.Id, options, plan.Scope), package, plan.Features).Hold();
+            await EnsureApplicationsClosedAsync(plan, options, "install", progress, cancellationToken, preflight);
+        }
         var root = GetStateRoot(options, plan.Scope);
         using var machineState = OperatingSystem.IsWindows() && plan.Scope == "machine" && !options.Isolated ? MachineStateSecurity.Acquire(root, create: true) : null;
         if (machineState is null) Directory.CreateDirectory(root);
@@ -217,6 +220,9 @@ public sealed partial class InstallerEngine
         if (options.CompanionStopAlreadyHandled && previous is null)
             throw new InvalidOperationException("The staged update's application is no longer installed.");
         if (options.CompanionStopAlreadyHandled) ValidateStagedApplication(previous!);
+        // Rebind to the current receipt and package under the product lock.
+        // A caller may supply a recovery context from an earlier transition.
+        using var held = UpdateProcessGuard.ForPackage(previous, package, plan.Features).Hold();
         var cache = PackageSafety.UnderRoot(root, package.Manifest.Id);
         var txRoot = Path.Combine(root, ".transactions", Guid.NewGuid().ToString("N"));
         using var transaction = new InstallTransaction(txRoot, options.FileRecoveryContext);
@@ -233,11 +239,11 @@ public sealed partial class InstallerEngine
                 // Stop the after-exit monitor before closing the foreground app.
                 if (!options.CompanionStopAlreadyHandled) await StopCompanionAsync(previous, cancellationToken);
                 await services.StopAsync(previous, progress, cancellationToken);
-                await EnsureApplicationsClosedAsync(plan, options, "install", progress, cancellationToken);
+                await EnsureApplicationsClosedAsync(plan, options, "install", progress, cancellationToken, held);
             }
             await package.ExtractVerifiedAsync(extracted, null, progress, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            await EnsureApplicationsClosedAsync(plan, options, "install", progress, cancellationToken);
+            await EnsureApplicationsClosedAsync(plan, options, "install", progress, cancellationToken, held);
             if (migration is not null) await migration.ValidateWrapperBeforeStopAsync(cancellationToken);
             if (!coordinatedMsi && previous is not null && !options.CompanionStopAlreadyHandled) await StopCompanionAsync(previous, cancellationToken);
             if (migration is not null) await migration.RetireAsync(options, progress, cancellationToken);
@@ -261,7 +267,7 @@ public sealed partial class InstallerEngine
             }
             var reboot = await WindowsIntegration.InstallPrerequisitesAsync(package.Manifest, plan, extracted, options, progress, cancellationToken);
             var digest = PackageSafety.HashFile(package.PackagePath);
-            await EnsureApplicationsClosedAsync(plan, options, "install", progress, cancellationToken);
+            await EnsureApplicationsClosedAsync(plan, options, "install", progress, cancellationToken, held);
             migration?.ConfirmRetired();
             if (previous is not null && !(plan.UpdateCompanionEnabled && package.Manifest.UpdateCompanion is { RuntimeMode: "shared" }))
                 ReleaseSharedRuntimeReference(previous, transaction);
@@ -559,8 +565,10 @@ public sealed partial class InstallerEngine
     }
 
     private static async Task EnsureApplicationsClosedAsync(InstallPlan plan, InstallOptions options, string operation,
-        IProgress<InstallProgress>? progress, CancellationToken cancellationToken)
+        IProgress<InstallProgress>? progress, CancellationToken cancellationToken, UpdateProcessGuard.Lease? held = null)
     {
+        Task Guard(RunningApplicationTarget target) => RunningApplications.EnsureClosedAsync(
+            held?.Filter(target) ?? target, options.RunningApplicationsPrompt, cancellationToken);
         // Removed or deselected payloads can still be loaded. Check the old signed
         // inventory as well as the incoming one without scanning saved backup trees.
         var previous = FindInstalled(plan.Manifest.Id, options, plan.Scope);
@@ -568,11 +576,10 @@ public sealed partial class InstallerEngine
         {
             using var package = PackageReader.Open(previous.PackagePath);
             package.VerifySignature(previous.PublisherKeySha256, previous.PublisherKeySha256 is not null);
-            await RunningApplications.EnsureClosedAsync(RunningApplicationTarget.FromManifest(package.Manifest,
-                previous.InstallDirectory, operation, previous.Features, previous.Scope, previous.Isolated),
-                options.RunningApplicationsPrompt, cancellationToken);
+            await Guard(RunningApplicationTarget.FromManifest(package.Manifest,
+                previous.InstallDirectory, operation, previous.Features, previous.Scope, previous.Isolated));
         }
-        await RunningApplications.EnsureClosedAsync(RunningApplicationTarget.FromPlan(plan, operation, options.Isolated), options.RunningApplicationsPrompt, cancellationToken);
+        await Guard(RunningApplicationTarget.FromPlan(plan, operation, options.Isolated));
         progress?.Report(new("applications", "Applications closed. Continuing " + operation + ".", 1, 1));
     }
 

@@ -17,6 +17,13 @@ internal static partial class Program
     static int Main(string[] args)
     {
         if (args is ["--prepared-waiter"]) { Console.ReadLine(); return 0; }
+        if (args is ["--observer-waiter", var lockPath])
+        {
+            using var other = lockPath == "-" ? null : File.OpenRead(lockPath);
+            Console.WriteLine("ready");
+            if (Console.ReadLine() == "detach") Thread.Sleep(600);
+            return 0;
+        }
         if (args.Length == 0 && Path.GetFileName(Environment.ProcessPath) == "prepared-probe.exe")
         {
             File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "launched.txt"), "started\n");
@@ -35,7 +42,8 @@ internal static partial class Program
         {
             if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("These hidden form checks require Windows.");
             var setupNameOnly = args is [_, "--setup-name-checks"];
-            if (args.Length != 1 && !setupNameOnly || !Path.IsPathFullyQualified(args[0])) throw new ArgumentException("Supply one absolute owned output root.");
+            var observerOnly = args is [_, "--observer-checks"];
+            if (args.Length != 1 && !setupNameOnly && !observerOnly || !Path.IsPathFullyQualified(args[0])) throw new ArgumentException("Supply one absolute owned output root.");
             string taskRoot = Path.GetFullPath(args[0]);
             PackageSafety.EnsureNoReparsePoints(taskRoot);
             Check(taskRoot.TrimEnd(Path.DirectorySeparatorChar).Length > 3, "test outputs use an explicit owned output directory");
@@ -55,6 +63,12 @@ internal static partial class Program
             {
                 SetupNameChecks();
                 Console.WriteLine($"PASS {checks.Count} signed setup-name checks; output {root}");
+                return 0;
+            }
+            ObserverChecks().GetAwaiter().GetResult();
+            if (observerOnly)
+            {
+                Console.WriteLine($"PASS {checks.Count} signed observer checks; output {root}");
                 return 0;
             }
             Policy();

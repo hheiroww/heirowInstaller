@@ -49,7 +49,7 @@ public sealed class RunningApplicationTarget
     public string? ExecutablePath { get; }
     public IReadOnlyList<string> AffectedResourceFiles { get; }
     /// <summary>Exact selected package files to inspect; null preserves legacy directory discovery.</summary>
-    public IReadOnlyList<string>? InspectionResourceFiles { get; }
+    public IReadOnlyList<string>? InspectionResourceFiles { get; private init; }
     public IReadOnlyList<string> WaitOnlyExecutables { get; } = [];
     public IReadOnlyList<RunningApplication> WaitOnlyProcesses { get; private init; } = [];
     internal IReadOnlySet<string> ExcludedExecutables { get; }
@@ -125,6 +125,20 @@ public sealed class RunningApplicationTarget
         OwnedApplicationImages = source.OwnedApplicationImages;
         WaitOnlyExecutables = waitOnly;
         WaitOnlyProcesses = source.WaitOnlyProcesses;
+    }
+
+    internal RunningApplicationTarget RetainUnchangedObservers(IEnumerable<string> retained)
+    {
+        if (InspectionResourceFiles is null) return this;
+        var skip = retained.ToHashSet(InstallerPlatform.PathComparer);
+        skip.ExceptWith(AffectedResourceFiles);
+        skip.ExceptWith(OwnedApplicationImages);
+        skip.ExceptWith(WaitOnlyExecutables);
+        skip.ExceptWith(WaitOnlyProcesses.Select(process => process.ExecutablePath));
+        return new(this, WaitOnlyExecutables)
+        {
+            InspectionResourceFiles = InspectionResourceFiles.Where(path => !skip.Contains(path)).ToArray()
+        };
     }
 
     /// <summary>Registered host paths can require manual closure, but never authorize sending a close request.</summary>
@@ -214,6 +228,7 @@ public static partial class RunningApplications
     {
         var retry = false;
         var inspectionTimedOut = false;
+        var observerGrace = true;
         IReadOnlyList<RunningApplication> applications = [];
         var guardId = Guid.NewGuid().ToString("N");
         var notifyCompletion = false;
@@ -234,6 +249,17 @@ public static partial class RunningApplications
                 try { applications = await InspectAsync(target, cancellationToken); }
                 catch (TimeoutException) when (prompt is not null) { inspectionTimedOut = true; }
                 if (applications.Count == 0 && !inspectionTimedOut) return;
+            }
+            // The shared Project-Z observer exits on its own after the last client
+            // detaches. Give it one bounded chance to finish, including after a
+            // foreground app closes. A remaining lock still requires consent.
+            if (observerGrace && !inspectionTimedOut && applications.Count > 0 &&
+                applications.All(app => app.Kind == "manual" && UpdateProcessGuard.IsObserver(app.ExecutablePath) &&
+                    app.ExecutablePath.Equals(app.AffectedPath, InstallerPlatform.PathComparison)))
+            {
+                observerGrace = false;
+                await Task.Delay(1500, cancellationToken);
+                continue;
             }
             if (prompt is null) throw new RunningApplicationsException(applications);
             var message = inspectionTimedOut ? "Windows took too long to check application status. Check again, close a verified listed app, or cancel."

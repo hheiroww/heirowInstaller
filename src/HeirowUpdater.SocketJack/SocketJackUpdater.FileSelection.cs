@@ -44,6 +44,7 @@ public sealed partial class SocketJackUpdater
         using var prepared = await client.PrepareFileUpdateAsync(update.Feed, installed, downloadDirectory, options, progress, token);
         using var targetMetadata = PackageReader.OpenMetadata(prepared.MetadataPath);
         var targetPlan = new InstallerEngine().Plan(targetMetadata, options);
+        policy.ReviewGuard?.Invoke(UpdateProcessGuard.ForPackage(installed, targetMetadata, targetPlan.Features, prepared.RequestedPaths));
         // The selected archives are already prefetched with this live session. The helper extracts them before app closure.
         var directory = PackageSafety.UnderRoot(ApplicationUpdater.StateDirectory(profile), "handoffs/" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(directory);
         var start = new ProcessStartInfo(helper) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = installed.InstallDirectory,

@@ -48,8 +48,9 @@ public sealed partial class InstallerEngine
             await stage.MarkCompleteAsync(); return Result(previous, false);
         }
         stage.ValidateReceipt(previous); recovery.ValidateInstalledBase(previous);
-        if (runningApplications is not null) await RunningApplications.EnsureClosedAsync(runningApplications, options.RunningApplicationsPrompt, cancellationToken);
-        await EnsureApplicationsClosedAsync(plan, options, "update", progress, cancellationToken);
+        using var held = recovery.UpdateGuard.Hold();
+        if (runningApplications is not null) await RunningApplications.EnsureClosedAsync(held.Filter(runningApplications), options.RunningApplicationsPrompt, cancellationToken);
+        await EnsureApplicationsClosedAsync(plan, options, "update", progress, cancellationToken, held);
         if (!options.CompanionStopAlreadyHandled) await StopCompanionAsync(previous, cancellationToken);
         // A reopened application or modified file may invalidate a source after the first validation.
         await stage.VerifySourcesAsync(plan, progress, cancellationToken);

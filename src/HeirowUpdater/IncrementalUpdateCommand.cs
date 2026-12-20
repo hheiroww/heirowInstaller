@@ -42,6 +42,7 @@ internal static partial class UpdaterProgram
             BaseVersion = args.Require("base-version"), BaseManifestSha256 = args.Require("base-manifest-sha256"), TargetManifestSha256 = args.Require("target-manifest-sha256")
         };
         if (new FileInfo(path).Length != feed.Size || !PackageSafety.HashEquals(PackageSafety.HashFile(path), feed.Sha256)) throw new CryptographicException("Staged file-update hash or size mismatch.");
+        UpdateProcessGuard guard;
         using (var delta = IncrementalUpdateReader.Open(path))
         {
             delta.VerifySignature(key, requireSignature: true); await delta.VerifyAsync(null, token);
@@ -52,6 +53,7 @@ internal static partial class UpdaterProgram
                 !PackageSafety.HashEquals(transition.BaseManifestSha256, feed.BaseManifestSha256) || !PackageSafety.HashEquals(transition.TargetManifestSha256, feed.TargetManifestSha256) ||
                 (configuration.CurrentVersion != feed.BaseVersion && configuration.CurrentVersion != expectedVersion))
                 throw new InvalidDataException("The staged file update has a different signed base or target.");
+            guard = UpdateProcessGuard.ForIncremental(installed, delta);
         }
         using var maintenance = new ApplicationStopMonitor(configuration, resetForOwner: false, token);
         token = maintenance.Token;
@@ -63,7 +65,7 @@ internal static partial class UpdaterProgram
             .WithWaitOnlyProcesses(waitingDependency is null ? [] : new[] { waitingDependency });
         Func<RunningApplicationsRequest, CancellationToken, Task<RunningApplicationsChoice>>? prompt = args.Has("no-prompt") ? null :
             (request, cancellation) => NativeUpdatePrompt.ShowRunningApplicationsAsync(request, configuration, profilePath, cancellation);
-        await RunningApplications.EnsureClosedAsync(runningTarget, prompt, token);
+        await guard.EnsureClosedAsync(runningTarget, prompt, token);
         if (!PackageSafety.HashEquals(PackageSafety.HashFile(path), feed.Sha256)) throw new CryptographicException("The staged file update changed while applications were closing.");
         using var client = new UpdateClient(configuration.Isolated, transport: new SocketJackUpdateTransport(new Uri(configuration.CredentialOrigin)), requireIncrementalUpdates: true);
         await using var progress = new IncrementalProgress(statusPath);

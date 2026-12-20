@@ -118,6 +118,14 @@ and executable before launching. Canceling, a failed install or a pending
 Windows restart keeps the updater from launching the application. Scheduled
 and bulk updates do not open applications.
 
+The Project-Z diagnostics observer exits when its last client closes. Windows
+updates allow a short interval for that shutdown. When another app still uses
+the observer, an update can leave its executable in place if both signed
+releases, the installation receipt and the file on disk agree. If the observer
+needs replacement, save your work and close the remaining Project-Z apps.
+The installer never force-stops the shared observer. Reopening the updated
+app starts or reconnects to diagnostics in the user's session.
+
 An app that prepares a signed website package can use the existing
 `--prepared-package`, `--launch`, `--wait-pid` and `--wait-start` handoff.
 The verified setup checks the existing installation and preserves its

@@ -1,0 +1,113 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace HeirowInstaller.Core;
+
+/// <summary>Signed resources that an upgrade can leave in place while checking all other application locks.</summary>
+public sealed class UpdateProcessGuard
+{
+    private sealed record Observer(string Path, long Size, string Sha256);
+    private readonly List<Observer> observers = [];
+    private readonly string? productId;
+    private readonly string? installDirectory;
+    private UpdateProcessGuard(InstalledProduct? owner = null)
+    {
+        productId = owner?.Id;
+        installDirectory = owner is null ? null : Path.GetFullPath(owner.InstallDirectory);
+    }
+    public static UpdateProcessGuard None { get; } = new();
+    internal static bool IsObserver(string path) =>
+        Path.GetFileName(path).Equals("ProjectZ.Diagnostics.exe", StringComparison.OrdinalIgnoreCase);
+
+    public static UpdateProcessGuard ForPackage(InstalledProduct? installed, PackageReader package,
+        IEnumerable<string> features, IReadOnlyList<string>? requestedPaths = null)
+    {
+        if (installed?.PublisherKeySha256 is not { } pin || !installed.Files.Any(file => IsObserver(file.Path))) return None;
+        package.VerifySignature(pin, true);
+        using var prior = PackageReader.Open(installed.PackagePath);
+        prior.VerifySignature(pin, true);
+        // PackageReader.Manifest is editable by callers. Use only authenticated bytes.
+        return Create(installed, JsonSerializer.Deserialize<PackageManifest>(prior.ReadManifestBytes(), InstallerJson.Options),
+            JsonSerializer.Deserialize<PackageManifest>(package.ReadManifestBytes(), InstallerJson.Options)!, pin, features, requestedPaths);
+    }
+
+    public static UpdateProcessGuard ForIncremental(InstalledProduct installed, IncrementalUpdateReader delta)
+    {
+        if (installed.PublisherKeySha256 is not { } pin || installed.Version != delta.Transition.FromVersion) return None;
+        delta.VerifySignature(pin, true);
+        using var prior = PackageReader.Open(installed.PackagePath);
+        prior.VerifySignature(pin, true);
+        if (!PackageSafety.HashEquals(prior.ReadSignedManifestSha256(), delta.Transition.BaseManifestSha256)) return None;
+        return Create(installed, delta.BaseManifest, delta.TargetManifest, pin, installed.Features);
+    }
+
+    internal static UpdateProcessGuard Create(InstalledProduct? installed, PackageManifest? before, PackageManifest after,
+        string? publisher, IEnumerable<string> features, IReadOnlyList<string>? requestedPaths = null)
+    {
+        if (!OperatingSystem.IsWindows() || before is null || installed?.PublisherKeySha256 is not { } pin ||
+            publisher is null || !PackageSafety.HashEquals(pin, publisher) || before.Id != installed.Id || after.Id != installed.Id ||
+            before.Version != installed.Version || PackageVersion.Parse(after.Version).CompareTo(PackageVersion.Parse(before.Version)) <= 0 ||
+            installed.IsExecutable || installed.IsMsi || before.LegacyExecutable is not null || before.LegacyMsi is not null ||
+            after.LegacyExecutable is not null || after.LegacyMsi is not null) return None;
+
+        var guard = new UpdateProcessGuard(installed);
+        foreach (var file in after.Payload.Where(file => file.TargetRoot is null && IsObserver(file.Path)))
+        {
+            var old = before.Payload.SingleOrDefault(item => item.Path.Equals(file.Path, InstallerPlatform.PathComparison));
+            var owned = installed.Files.SingleOrDefault(item => item.Path.Equals(file.Path, InstallerPlatform.PathComparison));
+            if (old is null || owned is null || old.TargetRoot is not null || owned.TargetRoot is not null ||
+                old.Feature is not null && !installed.Features.Contains(old.Feature, StringComparer.OrdinalIgnoreCase) ||
+                file.Feature is not null && !features.Contains(file.Feature, StringComparer.OrdinalIgnoreCase) ||
+                requestedPaths?.Contains(file.Path, StringComparer.OrdinalIgnoreCase) == true ||
+                old.Size != file.Size || !PackageSafety.HashEquals(old.Sha256, file.Sha256) ||
+                !PackageSafety.HashEquals(owned.Sha256, file.Sha256)) continue;
+            guard.observers.Add(new(PackageSafety.UnderRoot(installed.InstallDirectory, file.Path), file.Size, file.Sha256));
+        }
+        return guard;
+    }
+
+    /// <summary>Apply the same file-level guard in the user session before a worker takes over.</summary>
+    public async Task EnsureClosedAsync(RunningApplicationTarget target,
+        Func<RunningApplicationsRequest, CancellationToken, Task<RunningApplicationsChoice>>? prompt, CancellationToken token)
+    {
+        using var held = Hold();
+        await RunningApplications.EnsureClosedAsync(held.Filter(target), prompt, token);
+    }
+
+    // Hold each unchanged image read-only until the transaction or preflight ends.
+    // A process loading any other affected file remains visible to Restart Manager.
+    internal Lease Hold(IEnumerable<string>? restoring = null)
+    {
+        var lease = new Lease(productId, installDirectory);
+        try
+        {
+            foreach (var item in observers)
+            {
+                if (restoring?.Contains(item.Path, InstallerPlatform.PathComparer) == true) continue;
+                FileStream? stream = null;
+                try
+                {
+                    PackageSafety.EnsureNoReparsePoints(item.Path);
+                    stream = File.OpenRead(item.Path);
+                    if (stream.Length != item.Size || !PackageSafety.HashEquals(Convert.ToHexString(SHA256.HashData(stream)), item.Sha256)) continue;
+                    lease.Images.Add(stream);
+                    stream = null;
+                }
+                catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or CryptographicException)
+                { /* Keep the path in the ordinary lock check if verification is unavailable. */ }
+                finally { stream?.Dispose(); }
+            }
+            return lease;
+        }
+        catch { lease.Dispose(); throw; }
+    }
+
+    internal sealed class Lease(string? productId, string? installDirectory) : IDisposable
+    {
+        internal readonly List<FileStream> Images = [];
+        internal RunningApplicationTarget Filter(RunningApplicationTarget target) =>
+            Images.Count == 0 || target.ProductId != productId || !target.InstallDirectory.Equals(installDirectory, InstallerPlatform.PathComparison)
+                ? target : target.RetainUnchangedObservers(Images.Select(image => image.Name));
+        public void Dispose() { foreach (var image in Images) image.Dispose(); }
+    }
+}

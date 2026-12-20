@@ -55,6 +55,7 @@ public sealed class UpdaterPolicy
     public string? LogPath { get; set; }
     /// <summary>Allows a verified helper to request UAC after the user explicitly chooses to update.</summary>
     public bool StageForElevation { get; set; }
+    internal Action<UpdateProcessGuard>? ReviewGuard { get; init; }
 }
 
 public sealed class UpdaterCheck
@@ -217,6 +218,12 @@ public sealed partial class SocketJackUpdater : IDisposable
             await package.VerifyAsync(progress, cancellationToken);
             if (!package.Manifest.Id.Equals(target.ProductId, StringComparison.OrdinalIgnoreCase) || package.Manifest.Version != update.Feed.Version)
                 throw new InvalidDataException("Handoff package identity does not match the update feed.");
+            if (policy.ReviewGuard is { } review)
+            {
+                var installed = InstallerEngine.ListInstalled(target.StateRoot).SingleOrDefault(product =>
+                    product.Id.Equals(target.ProductId, StringComparison.OrdinalIgnoreCase) && product.Scope == target.Scope);
+                review(UpdateProcessGuard.ForPackage(installed, package, target.Features ?? installed?.Features ?? []));
+            }
         }
         var host = UpdaterHostResolver.FindExecutable() ?? throw new FileNotFoundException("The currently trusted heirowUpdater apphost is missing.");
         var hostDirectory = Path.GetDirectoryName(host)!;
@@ -277,6 +284,7 @@ public sealed partial class SocketJackUpdater : IDisposable
                 transition.ToVersion != update.Feed.Version || !PackageSafety.HashEquals(transition.BaseManifestSha256, update.Feed.BaseManifestSha256 ?? "") ||
                 !PackageSafety.HashEquals(transition.TargetManifestSha256, update.Feed.TargetManifestSha256 ?? ""))
                 throw new InvalidDataException("The incremental handoff's signed base or target differs from the feed and installed receipt.");
+            policy.ReviewGuard?.Invoke(UpdateProcessGuard.ForIncremental(installed, delta));
         }
         var directory = PackageSafety.UnderRoot(ApplicationUpdater.StateDirectory(profile), "handoffs/" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
