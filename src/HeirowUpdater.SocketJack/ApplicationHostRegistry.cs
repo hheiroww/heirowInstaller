@@ -17,12 +17,34 @@ public static class ApplicationHostRegistry
             new Host { Executable = executable, ProcessId = processId, CreationTicks = creationTicks }, token);
     }
 
-    public static IReadOnlyList<string> Paths(UpdateCompanionConfiguration configuration)
+    public static IReadOnlyList<string> Paths(UpdateCompanionConfiguration configuration) =>
+        Registrations(configuration).Select(host => host.ExecutablePath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+    // A later instance of the same host might have no association with this
+    // application. The file guard separately checks every actual resource lock.
+    internal static IEnumerable<RunningApplication> LiveHosts(UpdateCompanionConfiguration configuration) =>
+        Registrations(configuration).Where(IsLive);
+
+    internal static bool IsLive(RunningApplication host)
+    {
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(host.ProcessId);
+            return Path.GetFileNameWithoutExtension(host.ExecutablePath).Equals(process.ProcessName, InstallerPlatform.PathComparison) &&
+                !process.HasExited && process.StartTime.ToUniversalTime().Ticks == host.StartTimeUtcTicks;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return false; }
+        // An unverified historical PID is insufficient. Restart Manager still
+        // guards every real lock, including inaccessible applications.
+        catch (System.ComponentModel.Win32Exception) { return false; }
+    }
+
+    private static IReadOnlyList<RunningApplication> Registrations(UpdateCompanionConfiguration configuration)
     {
         var directory = Path.Combine(ApplicationUpdater.StateDirectory(configuration), "hosts");
         if (!Directory.Exists(directory)) return [];
         PackageSafety.EnsureNoReparsePoints(directory);
-        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var registrations = new List<RunningApplication>();
         foreach (var file in Directory.EnumerateFiles(directory, "*.json").Take(64))
         {
             PackageSafety.EnsureNoReparsePoints(file);
@@ -31,9 +53,10 @@ public static class ApplicationHostRegistry
             var host = JsonSerializer.Deserialize<Host>(input, InstallerJson.Options) ?? throw new InvalidDataException("Application host registration is empty.");
             if (!Path.IsPathFullyQualified(host.Executable) || host.ProcessId <= 0 || host.CreationTicks <= 0) throw new InvalidDataException("Invalid application host registration.");
             var executable = Path.GetFullPath(host.Executable); PackageSafety.EnsureNoReparsePoints(executable);
-            paths.Add(executable);
+            registrations.Add(new(host.ProcessId, host.CreationTicks, executable, Path.GetFileNameWithoutExtension(executable),
+                executable, "manual", false));
         }
-        return paths.ToList();
+        return registrations;
     }
 
     private sealed class Host

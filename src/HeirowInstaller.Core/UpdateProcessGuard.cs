@@ -51,19 +51,42 @@ public sealed class UpdateProcessGuard
             after.LegacyExecutable is not null || after.LegacyMsi is not null) return None;
 
         var guard = new UpdateProcessGuard(installed);
-        foreach (var file in after.Payload.Where(file => file.TargetRoot is null && IsObserver(file.Path)))
+        foreach (var file in after.Payload.Where(file => IsObserver(file.Path)))
         {
             var old = before.Payload.SingleOrDefault(item => item.Path.Equals(file.Path, InstallerPlatform.PathComparison));
             var owned = installed.Files.SingleOrDefault(item => item.Path.Equals(file.Path, InstallerPlatform.PathComparison));
-            if (old is null || owned is null || old.TargetRoot is not null || owned.TargetRoot is not null ||
+            if (old is null || owned is null ||
+                !string.Equals(old.TargetRoot, file.TargetRoot, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(owned.TargetRoot, file.TargetRoot, StringComparison.OrdinalIgnoreCase) ||
                 old.Feature is not null && !installed.Features.Contains(old.Feature, StringComparer.OrdinalIgnoreCase) ||
                 file.Feature is not null && !features.Contains(file.Feature, StringComparer.OrdinalIgnoreCase) ||
                 requestedPaths?.Contains(file.Path, StringComparer.OrdinalIgnoreCase) == true ||
                 old.Size != file.Size || !PackageSafety.HashEquals(old.Sha256, file.Sha256) ||
                 !PackageSafety.HashEquals(owned.Sha256, file.Sha256)) continue;
-            guard.observers.Add(new(PackageSafety.UnderRoot(installed.InstallDirectory, file.Path), file.Size, file.Sha256));
+            // A component archive name is not its destination. Even if two known
+            // folders resolve alike in isolation, the signed roots must agree.
+            if (file.TargetRoot is { } root)
+            {
+                var priorRoot = before.InstallationRoots?.SingleOrDefault(item => item.Id.Equals(root, StringComparison.OrdinalIgnoreCase));
+                var nextRoot = after.InstallationRoots?.SingleOrDefault(item => item.Id.Equals(root, StringComparison.OrdinalIgnoreCase));
+                if (priorRoot is null || nextRoot is null || priorRoot.KnownFolder != nextRoot.KnownFolder ||
+                    !priorRoot.RelativeDirectory.Equals(nextRoot.RelativeDirectory, InstallerPlatform.PathComparison)) continue;
+            }
+            var destination = PayloadDestinations.Resolve(after, installed.InstallDirectory, installed.Scope, installed.Isolated, file);
+            var prior = PayloadDestinations.Resolve(before, installed.InstallDirectory, installed.Scope, installed.Isolated, old);
+            if (!destination.Equals(prior, InstallerPlatform.PathComparison) ||
+                !destination.Equals(PayloadDestinations.ResolveInstalled(installed, owned), InstallerPlatform.PathComparison)) continue;
+            guard.observers.Add(new(destination, file.Size, file.Sha256));
         }
         return guard;
+    }
+
+    /// <summary>Inspect update locks without prompting or requesting closure of any application.</summary>
+    public async Task<IReadOnlyList<RunningApplication>> InspectAsync(RunningApplicationTarget target, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        using var held = Hold();
+        return await RunningApplications.InspectAsync(held.Filter(target), token).ConfigureAwait(false);
     }
 
     /// <summary>Apply the same file-level guard in the user session before a worker takes over.</summary>

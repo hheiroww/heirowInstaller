@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using HeirowInstaller.Core;
 using HeirowInstaller.Desktop;
 using HeirowUpdater;
+using HeirowUpdater.SocketJack;
 
 internal sealed partial class AcceptanceSuite
 {
@@ -12,6 +13,25 @@ internal sealed partial class AcceptanceSuite
             InteractiveApplicationUpdate.Requested(command, new(flags), 1, false);
         True(Requested("check-for-updates"));
         True(Requested("after-exit"));
+        True(Requested("install-from-app"));
+        using var currentProcess = Process.GetCurrentProcess();
+        var runningHost = new RunningApplication(currentProcess.Id, currentProcess.StartTime.ToUniversalTime().Ticks,
+            Environment.ProcessPath!, "Fixture", Environment.ProcessPath!, "manual", false);
+        True(ApplicationHostRegistry.IsLive(runningHost));
+        True(!ApplicationHostRegistry.IsLive(runningHost with { ExecutablePath = "unrelated.exe" }));
+        True(!ApplicationHostRegistry.IsLive(runningHost with { StartTimeUtcTicks = runningHost.StartTimeUtcTicks - 1 }));
+        True(!Requested("install-from-app", "--background"));
+        True(!Requested("install-from-app", "--no-prompt"));
+        True(!InteractiveApplicationUpdate.Requested("install-from-app", new([]), 1, true));
+        var selected = new UpdateFeed { Version = "2.0.0", PackageType = "hfiles", TargetManifestSha256 = new string('a', 64) };
+        True(ApplicationApproval.Matches(selected, "2.0.0", new string('A', 64)));
+        True(!ApplicationApproval.Matches(selected, "2.0.1", new string('A', 64)));
+        True(!ApplicationApproval.Matches(selected, "2.0.0", new string('B', 64)));
+        selected.PackageType = "hinst";
+        True(!ApplicationApproval.Matches(selected, "2.0.0", new string('A', 64)));
+        selected.TargetManifestSha256 = null;
+        selected.PackageType = "hfiles";
+        True(!ApplicationApproval.Matches(selected, "2.0.0", new string('A', 64)));
         True(Requested("update", "--interactive"));
         foreach (var command in new[] { "watch", "check", "enable", "apply-files" })
             True(!Requested(command, "--interactive"));

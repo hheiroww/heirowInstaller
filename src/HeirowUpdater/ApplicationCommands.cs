@@ -57,13 +57,16 @@ internal static class ApplicationCommands
         long? ticks = args.Get("application-start") is { } ticksText ? long.Parse(ticksText, System.Globalization.CultureInfo.InvariantCulture) : null;
         await using var manualFeedback = new NativeManualUpdateFeedback(configuration, configurationPath);
         var account = OperatingSystem.IsWindows() && UsesInstallerAccount(configuration) ? new RememberedPublisherAccount(AccountOrigin) : null;
-        var manual = command == "check-for-updates";
+        using var request = command == "install-from-app" ? await ApplicationApproval.OpenAsync(configuration, args, token) : null;
+        var manual = command == "check-for-updates" || request is not null;
         var showFailure = manual;
         CompactUpdateProgress? progress = null;
         InteractiveApplicationUpdate? approved = null;
         var options = new ApplicationLifecycleOptions { AllowLoopback = args.Has("allow-loopback"), NoPrompt = args.Has("no-prompt"),
             ApplicationHost = args.Get("application-host"), StatusPath = Acceptance("status-file", "HEIROWUPDATER_TEST_STATUS_FILE"), DownloadDirectory = args.Get("download-directory"),
-            StatusChanged = manualFeedback.ObserveStatus, ManualStatusChangedAsync = manualFeedback.StatusChangedAsync,
+            FromApplication = request is not null,
+            StatusChanged = request is null ? manualFeedback.ObserveStatus : null,
+            ManualStatusChangedAsync = request is null ? manualFeedback.StatusChangedAsync : null,
             InteractiveStateChanged = interactive => showFailure = interactive,
             RestoreRememberedSessionAsync = account is null ? null : async (profile, cancellation) =>
             {
@@ -77,7 +80,7 @@ internal static class ApplicationCommands
         {
             var profile = context.Application;
             var feed = context.Update.Feed;
-            var interactive = OperatingSystem.IsWindows() && !profile.Isolated &&
+            var interactive = request is not null || OperatingSystem.IsWindows() && !profile.Isolated &&
                 InteractiveApplicationUpdate.Requested(command, args, 1, InstallerEngine.IsElevated);
             var reopen = interactive && profile.SharedRuntime is not null && feed.TargetManifestSha256 is not null &&
                 !UpdaterHostResolver.IsProcessInsideDirectory(profile.InstallDirectory) &&
@@ -85,14 +88,17 @@ internal static class ApplicationCommands
             // Scope the approval to processes that predate the warning. Never pass it
             // through the command line or the staged helper to a later process scan.
             var shownAt = DateTime.UtcNow.Ticks;
-            var choice = await NativeUpdatePrompt.ShowAsync(context with { ReopenAfterUpdate = reopen }, PromptChoice(), capture, promptReport, cancellation, configurationPath);
+            var choice = request?.Confirm(feed, reopen) ??
+                await NativeUpdatePrompt.ShowAsync(context with { ReopenAfterUpdate = reopen }, PromptChoice(), capture, promptReport, cancellation, configurationPath);
             if (choice == ApplicationUpdateChoice.UpdateNow && interactive)
             {
                 options.UpdateProgress = progress = new CompactUpdateProgress(profile.Name);
                 if (reopen) approved = new(profile.ProductId, profile.Scope, profile.StateRoot, profile.InstallDirectory,
                     profile.PublisherKeySha256, feed.Version, feed.TargetManifestSha256!, profile.CookieEnvironmentVariable, profile.TokenEnvironmentVariable);
             }
-            if (choice == ApplicationUpdateChoice.UpdateNow && OperatingSystem.IsWindows() &&
+            if (request is not null)
+                options.CloseReviewedApplicationsAsync = request.CheckLocksAsync;
+            else if (choice == ApplicationUpdateChoice.UpdateNow && OperatingSystem.IsWindows() &&
                 !options.NoPrompt && !args.Has("silent") && !configuration.Isolated && context.ApplicationRunning)
             {
                 var target = RunningApplicationTarget.FromConfiguration(context.Application)
@@ -106,6 +112,7 @@ internal static class ApplicationCommands
         try
         {
             using var result = await ApplicationUpdater.RunAsync(configurationPath, pid, ticks, manual, options, ConfirmUpdateAsync, token);
+            if (request is not null && result.Handoff is null) return result.Status is "already-watching" or "update-staged" ? 32 : 1;
             if (result.Status == "manual-requested") NativeManualUpdateFeedback.TryActivateExisting(configuration, result.ManualRequestId);
             if (result.Handoff is not null)
             {
@@ -113,6 +120,12 @@ internal static class ApplicationCommands
                 var observe = approved is not null && result.Handoff.ArgumentList.Contains("--owner-pipe") &&
                     result.Handoff.ArgumentList[0] is "apply-files" or "apply-incremental";
                 if (observe) result.Handoff.ArgumentList.Add("--interactive");
+                if (request is not null)
+                {
+                    if (!observe || result.Handoff.ArgumentList[0] != "apply-files")
+                        throw new InvalidDataException("The interactive file helper is unavailable.");
+                    request.BindWait(result.Handoff);
+                }
                 using var helper = Process.Start(result.Handoff) ?? throw new InvalidOperationException("Windows did not start the trusted application update helper.");
                 try
                 {
@@ -137,6 +150,11 @@ internal static class ApplicationCommands
                         // Retain lifecycle ownership only when this exact helper has explicitly
                         // acknowledged that it need not wait for the external progress owner.
                         await UpdaterOwnerHandshake.WaitForAcceptanceAsync(result.Handoff, token);
+                        if (request is not null)
+                        {
+                            if (helper.HasExited) throw new OperationCanceledException();
+                            await request.ReadyAsync(token);
+                        }
                         if (!helper.HasExited) await ApplicationUpdater.MarkHandoffAsync(result.LifecycleStatePath!, helper, token);
                         var updated = await InteractiveApplicationUpdate.ObserveAsync(helper, result.HandoffReadyPath!, progress!, token);
                         if (result.StopMonitor!.StopRequested || helper.ExitCode == 130) return 130;
@@ -148,8 +166,9 @@ internal static class ApplicationCommands
                         await UpdaterSchedule.WriteJsonAsync(options.StatusPath ?? Path.Combine(ApplicationUpdater.StateDirectory(configuration), "status.json"), result, token);
                         result.Ownership?.Dispose();
                         result.Ownership = null;
-                        approved.Reopen(updated, progress!, result.StopMonitor.Token, options.ApplicationHost);
+                        approved.Reopen(updated, progress!, result.StopMonitor.Token, options.ApplicationHost, applicationManagesChecks: request is not null);
                     }
+                    else if (request is not null) throw new OperationCanceledException("The helper cannot coordinate the application restart.");
                     else await ApplicationUpdater.MarkHandoffAsync(result.LifecycleStatePath!, helper, token);
                 }
                 catch { result.StopMonitor?.RequestStop(); throw; }
@@ -157,9 +176,12 @@ internal static class ApplicationCommands
             Console.WriteLine(JsonSerializer.Serialize(result, InstallerJson.Options));
             return 0;
         }
+        catch (ApplicationFilesInUseException) when (request is not null) { return 33; }
+        catch (System.ComponentModel.Win32Exception error) when (request is not null && error.NativeErrorCode == 1223) { return 130; }
+        catch (HttpRequestException error) when (request is not null && error.StatusCode == System.Net.HttpStatusCode.Unauthorized) { return 34; }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            if (!showFailure)
+            if (request is not null || !showFailure)
             {
                 Console.Error.WriteLine("The background update check could not finish.");
                 return 1;

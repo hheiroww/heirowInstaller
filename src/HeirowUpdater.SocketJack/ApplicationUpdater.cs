@@ -26,6 +26,9 @@ public sealed class ApplicationLifecycleOptions
     public Action<ApplicationLifecycleResult>? StatusChanged { get; set; }
     // Native failure feedback follows a relayed manual request or an approved installation.
     internal Action<bool>? InteractiveStateChanged { get; set; }
+    // A signed application already chose one exact update. Its approval and
+    // login must never be forwarded to, or replaced by, another observer.
+    internal bool FromApplication { get; init; }
     internal IProgress<InstallProgress>? UpdateProgress { get; set; }
     internal Func<UpdateProcessGuard, CancellationToken, Task>? CloseReviewedApplicationsAsync { get; set; }
     /// <summary>Visible feedback for an explicit check, including a check relayed to an existing watcher. Checking feedback must return promptly.</summary>
@@ -293,9 +296,23 @@ public static class ApplicationUpdater
             return await Status(check.Available ? "available" : "current", check);
         }
         FileStream? ownership;
-        try { ownership = new FileStream(Path.Combine(directory, "lifecycle.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        try
+        {
+            // A shortcut's initial hfiles check can still own the lock when
+            // the user clicks Install. Let it finish without relaying approval.
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    ownership = new FileStream(Path.Combine(directory, "lifecycle.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                    break;
+                }
+                catch (IOException) when (options.FromApplication && attempt < 30) { await Task.Delay(150, cancellationToken); }
+            }
+        }
         catch (IOException)
         {
+            if (options.FromApplication) return Result("already-watching");
             if (supplied)
             {
                 if (!OperatingSystem.IsWindows()) throw new InvalidOperationException("Close the existing updater before changing application credentials on Linux or macOS.");
@@ -372,7 +389,7 @@ public static class ApplicationUpdater
             }
             stopMonitor = new ApplicationStopMonitor(configuration, resetForOwner: true, cancellationToken);
             cancellationToken = stopMonitor.Token;
-            if (installedHost && OperatingSystem.IsWindows())
+            if (!options.FromApplication && installedHost && OperatingSystem.IsWindows())
             {
                 sessionRelay = new(ApplicationSessionRelay.Binding(configuration), trustedImage, async (replacement, requestId, token) =>
                 {
@@ -430,7 +447,7 @@ public static class ApplicationUpdater
                 catch (Exception error) when (error is not OperationCanceledException && manual)
                 {
                     try { await Status("error", failureHttpStatus: (error as HttpRequestException)?.StatusCode); manualErrorReported = true; } catch { } // Feedback failure must not replace the original check error.
-                    if (manualErrorReported && AppRunning()) { EndManualFeedback(); continue; }
+                    if (!options.FromApplication && manualErrorReported && AppRunning()) { EndManualFeedback(); continue; }
                     throw;
                 }
                 state.LastCheckedAt = DateTimeOffset.UtcNow; state.LatestVersion = check.Feed.Version;
@@ -439,6 +456,7 @@ public static class ApplicationUpdater
                 if (!check.Available)
                 {
                     var currentResult = await Status("current", check);
+                    if (options.FromApplication) return currentResult;
                     if (manual && AppRunning()) { EndManualFeedback(); continue; }
                     if (!manual && TakeManualRequest()) continue;
                     return currentResult;

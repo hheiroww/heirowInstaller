@@ -141,6 +141,26 @@ the setup process. Exit normally only when signaled and safe to close.
 The event is a readiness notification. It does not authorize installation
 or replace checks on the signed package and the running application.
 
+### File updates approved in an application
+
+Windows shared companions from 2026.12.20.4 support a desktop app that has already
+shown the available version and obtained the user's approval. This is limited to
+registered, signed installations using the hfiles1 protocol. The installed entry
+point starts its verified shared companion with `install-from-app`, the installed
+profile, the expected version and the target manifest SHA-256. Use the SDK's
+one-shot UpdaterOwnerHandshake with the product, install directory, state root,
+scope, target manifest hash and selected version as the stage identity.
+Application credentials stay in the child environment.
+
+The companion checks the live feed against that exact selection and owns the
+compact download and installation progress window. It rejects other affected
+processes before requesting elevation. Only after the helper acknowledges the
+handoff does the companion acknowledge the app's pipe. Recheck for unsaved or
+active work at that point and exit normally when safe. The helper waits up to
+45 seconds for that exact process. It never closes the host on its behalf.
+Shared diagnostics images under a component root can remain open only when
+the signed destinations and ownership also agree across both versions.
+
 Existing integrations can also use the read-only JSON command below when a companion executable is available:
 
 ```text

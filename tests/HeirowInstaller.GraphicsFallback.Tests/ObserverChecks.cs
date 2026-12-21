@@ -8,7 +8,7 @@ internal static partial class Program
     // client detaches. No connection to the interactive desktop or diagnostics pipe.
     static async Task ObserverChecks()
     {
-        const string image = "ProjectZ.Diagnostics.exe", second = "other/" + image;
+        const string image = "ProjectZ.Diagnostics.exe", second = "other/" + image, external = "plugin/" + image;
         var fixture = Build("observers", includeLicense: false);
         var directory = Path.GetDirectoryName(fixture.Package)!;
         var source = Path.Combine(directory, "source");
@@ -17,6 +17,14 @@ internal static partial class Program
         using var listener = Listen();
         manifest.UpdateUrl = new Uri(Endpoint(listener), "update.json").AbsoluteUri;
         Directory.CreateDirectory(Path.Combine(source, "other"));
+        Directory.CreateDirectory(Path.Combine(source, "plugin"));
+        var componentRoot = new InstallationRootDefinition { Id = "plugin", KnownFolder = "userCommonFiles", RelativeDirectory = "VST3/Fixture" };
+        manifest.InstallationRoots = [componentRoot];
+        foreach (var name in new[] { external, "plugin/bridge.vst3" })
+        {
+            File.Copy(application, Path.Combine(source, name));
+            manifest.Payload.Add(new() { Source = name, Path = name, TargetRoot = "plugin", Feature = "docs" });
+        }
         foreach (var name in new[] { image, second, "another.dll" })
         {
             File.Copy(application, Path.Combine(source, name));
@@ -34,6 +42,15 @@ internal static partial class Program
         var original = Release("1.0.0");
         var sparse = Release("2.0.0");
         var full = Release("3.0.0");
+        componentRoot.RelativeDirectory = "VST3/Moved";
+        var moved = Release("3.1.0");
+        componentRoot.RelativeDirectory = "VST3/Fixture";
+        componentRoot.KnownFolder = "commonFiles64";
+        var remapped = Release("3.1.1");
+        componentRoot.KnownFolder = "userCommonFiles";
+        File.AppendAllText(Path.Combine(source, external), "changed component image");
+        var componentChanged = Release("3.2.0");
+        File.Copy(application, Path.Combine(source, external), overwrite: true);
         File.AppendAllText(Path.Combine(source, second), "changed secondary image");
         var mixed = Release("4.0.0");
         File.AppendAllText(Path.Combine(source, image), "changed primary image");
@@ -42,13 +59,16 @@ internal static partial class Program
         IncrementalUpdateBuilder.Build(original, sparse, incremental, new() { SigningKeyPath = signingKey });
         InstallSparseFixture(fixture, original);
         var path = Path.Combine(fixture.Target, image);
-        foreach (var folder in new[] { fixture.Target, Path.Combine(fixture.Target, "other") })
+        InstalledProduct Installed() => InstallerEngine.ListInstalled(fixture.State).Single();
+        var old = Installed();
+        var componentPath = PayloadDestinations.ResolveInstalled(old, old.Files.Single(file => file.Path == external));
+        var componentDirectory = Path.GetDirectoryName(componentPath)!;
+        foreach (var folder in new[] { fixture.Target, Path.Combine(fixture.Target, "other"), componentDirectory })
             foreach (var suffix in new[] { ".dll", ".runtimeconfig.json", ".deps.json" })
             {
                 var file = Path.ChangeExtension(application, suffix);
                 File.Copy(file, Path.Combine(folder, Path.GetFileName(file)));
             }
-        InstalledProduct Installed() => InstallerEngine.ListInstalled(fixture.State).Single();
         InstallOptions Options() => new()
         {
             TargetDirectory = fixture.Target, StateRoot = fixture.State, Scope = "user", Isolated = true,
@@ -57,7 +77,6 @@ internal static partial class Program
         using var prior = PackageReader.Open(original);
         var target = RunningApplicationTarget.FromManifest(prior.Manifest, fixture.Target, "update", ["core", "docs"], "user", true);
         using var next = PackageReader.Open(sparse);
-        var old = Installed();
         var guard = UpdateProcessGuard.ForPackage(old, next, old.Features);
         async Task Blocked(UpdateProcessGuard policy, RunningApplicationTarget scope, int pid, string reason)
         {
@@ -98,6 +117,30 @@ internal static partial class Program
             unowned.Files.RemoveAll(file => file.Path == image);
             await Blocked(UpdateProcessGuard.ForPackage(unowned, next, old.Features), target, observer.Child.Id,
                 "an executable outside the receipt remains guarded");
+            var componentStamp = File.GetLastWriteTimeUtc(componentPath);
+            using var component = new ObserverFixture(componentPath);
+            async Task ComponentBlocked(UpdateProcessGuard policy, string reason)
+            {
+                var inspected = await policy.InspectAsync(target, default);
+                Check(inspected is [var app] && app.ProcessId == component.Child.Id && app.ExecutablePath == componentPath &&
+                    !app.CanRequestClose && !app.CanForceClose, reason);
+            }
+            Check((await RunningApplications.InspectAsync(target)).Any(app => app.ProcessId == component.Child.Id),
+                "Restart Manager sees the real component image lock");
+            Check((await guard.InspectAsync(target, default)).Count == 0, "preflight retains both verified images without prompts");
+            using (var alternative = PackageReader.Open(moved))
+                await ComponentBlocked(UpdateProcessGuard.ForPackage(old, alternative, old.Features), "a moved component root remains guarded");
+            using (var alternative = PackageReader.Open(remapped))
+                await ComponentBlocked(UpdateProcessGuard.ForPackage(old, alternative, old.Features), "a changed known folder remains guarded even when isolation resolves to the same location");
+            using (var alternative = PackageReader.Open(componentChanged))
+                await ComponentBlocked(UpdateProcessGuard.ForPackage(old, alternative, old.Features), "changed component bytes remain guarded");
+            var mismatched = Installed();
+            mismatched.Files.Single(file => file.Path == external).TargetRoot = null;
+            await ComponentBlocked(UpdateProcessGuard.ForPackage(mismatched, next, old.Features), "component receipt ownership must match");
+            await ComponentBlocked(UpdateProcessGuard.ForPackage(old, next, ["core"]), "a deselected component remains guarded");
+            await ComponentBlocked(UpdateProcessGuard.ForPackage(old, next, old.Features, [external]), "a requested component replacement remains guarded");
+            using (var host = new ObserverFixture(componentPath, Path.Combine(componentDirectory, "bridge.vst3")))
+                await Blocked(guard, target, host.Child.Id, "another plugin resource held by a retained component observer remains guarded");
             using (var delta = IncrementalUpdateReader.Open(incremental))
                 await UpdateProcessGuard.ForIncremental(old, delta).EnsureClosedAsync(target, null, default);
             using var service = new SparseWebSetupService(listener, original, sparse);
@@ -114,6 +157,8 @@ internal static partial class Program
             InstallSparseFixture(fixture, full);
             Check(Installed().Version == "3.0.0" && !observer.Child.HasExited && File.GetLastWriteTimeUtc(path) == stamp,
                 "signed full update preserves the same active observer and timestamp");
+            Check(!component.Child.HasExited && File.GetLastWriteTimeUtc(componentPath) == componentStamp,
+                "sparse and full transactions leave the verified component image mapped in place");
             using var replacement = PackageReader.Open(changed);
             var cancelled = Options();
             cancelled.RunningApplicationsPrompt = (request, _) =>

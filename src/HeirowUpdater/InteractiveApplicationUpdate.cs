@@ -16,7 +16,7 @@ internal sealed record InteractiveApplicationUpdate(string ProductId, string Sco
         !elevated && count == 1 && !args.Has("all") && !args.Has("background") && !args.Has("silent") &&
         !args.Has("no-prompt") && !args.Has("isolated") && !args.Has("allow-unsigned") && !args.Has("elevated-child") &&
         !args.Has("prompt-choice") &&
-        (command is "check-for-updates" or "after-exit" ||
+        (command is "check-for-updates" or "after-exit" or "install-from-app" ||
             command == "update" && args.Has("interactive") && !args.Has("profile") && !args.Has("feed"));
 
     private sealed record HelperStatus(string Status, bool Observing, InstallProgress? Progress, InstallResult? Result);
@@ -56,7 +56,8 @@ internal sealed record InteractiveApplicationUpdate(string ProductId, string Sco
     internal FileStream? OpenVerifiedImage(PackageReader package) =>
         VerifiedUpdateLaunch.OpenVerifiedImage(package, ProductId, Version, Directory, Publisher, ManifestSha256);
 
-    internal void Reopen(InstallResult? result, IProgress<InstallProgress> progress, CancellationToken token, string? previousHost = null)
+    internal void Reopen(InstallResult? result, IProgress<InstallProgress> progress, CancellationToken token,
+        string? previousHost = null, bool applicationManagesChecks = false)
     {
         if (!OperatingSystem.IsWindows() || InstallerEngine.IsElevated || token.IsCancellationRequested || !Matches(result)) return;
         try
@@ -82,7 +83,7 @@ internal sealed record InteractiveApplicationUpdate(string ProductId, string Sco
             if (token.IsCancellationRequested || ApplicationProcesses.AnyRunning(executable, previousHost)) return;
             progress.Report(new("launch", "", 0, 0));
             using var application = Process.Start(start);
-            if (application is null || previousHost is not null || manifest.UpdateCompanion is not { } companion) return;
+            if (application is null || applicationManagesChecks || previousHost is not null || manifest.UpdateCompanion is not { } companion) return;
             var profilePath = PackageSafety.UnderRoot(Directory, companion.ConfigurationPath);
             if (!File.Exists(profilePath)) return;
             var profile = ApplicationUpdater.ReadConfiguration(profilePath);

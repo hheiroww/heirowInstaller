@@ -60,7 +60,7 @@ Background, watch, silent and --no-prompt operations never request browser appro
                 (status, state) => { helperStatusPath = status; helperLifecycleStatePath = state; });
             if (command == "apply-files") return await ApplyFilesAsync(parsed, cancellation.Token,
                 (status, state) => { helperStatusPath = status; helperLifecycleStatePath = state; });
-            if (command is "launch" or "after-exit" or "check-for-updates" or "repair" or "uninstall" or "stop")
+            if (command is "launch" or "after-exit" or "check-for-updates" or "install-from-app" or "repair" or "uninstall" or "stop")
                 return await ApplicationCommands.RunAsync(command, parsed, cancellation.Token);
             var configuration = parsed.Get("config") is { } configPath
                 ? UpdaterSchedule.ReadConfiguration(configPath) ?? (command is "enable" or "status" or "disable" ? new ScheduleConfiguration() : throw new FileNotFoundException("Updater configuration does not exist."))

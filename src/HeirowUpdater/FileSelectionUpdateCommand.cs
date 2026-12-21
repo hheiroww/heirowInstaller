@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using HeirowInstaller.Core;
 using HeirowUpdater;
@@ -42,15 +43,34 @@ internal static partial class UpdaterProgram
         boundPaths(statusPath, statePath);
         using var maintenance = new ApplicationStopMonitor(configuration, resetForOwner: false, token); token = maintenance.Token;
         var observing = owner.CanObserve(args);
+        using var app = observing && args.Has("application-pid")
+            ? Process.GetProcessById(int.Parse(args.Require("application-pid"), System.Globalization.CultureInfo.InvariantCulture)) : null;
+        if (app is not null)
+        {
+            var started = long.Parse(args.Require("application-start"), System.Globalization.CultureInfo.InvariantCulture);
+            if (app.StartTime.ToUniversalTime().Ticks != started) throw new OperationCanceledException();
+            ApplicationProcesses.ValidateIdentity(PackageSafety.UnderRoot(configuration.InstallDirectory, configuration.EntryPoint), app.Id, started);
+        }
         await UpdaterSchedule.WriteJsonAsync(readyPath, new { status = "ready", helperProcessId = Environment.ProcessId, observing }, token);
+        if (app is not null)
+        {
+            // Let the verified desktop app save its settings and exit itself.
+            // This wait never gives us permission to close an app or its host.
+            using var grace = CancellationTokenSource.CreateLinkedTokenSource(token);
+            grace.CancelAfter(TimeSpan.FromSeconds(45));
+            await app.WaitForExitAsync(grace.Token);
+        }
         // The desktop installer exits during its own update. Its authenticated
         // medium-integrity helper owns progress and the single post-update launch.
         using var window = !observing && owner.CanReopenInstaller(args) ? new CompactUpdateProgress(configuration.Name) : null;
         window?.Report(new("prepare", "", 0, 0));
         var dependency = observing ? null : await WaitForIncrementalOwnerAsync(args, trustedRuntime, token, exitingInstaller: window is not null);
-        var runningTarget = RunningApplicationTarget.FromConfiguration(configuration).WithWaitOnlyExecutables(ApplicationHostRegistry.Paths(configuration)
-            .Concat(args.Get("application-host") is { } host ? [host] : []))
-            .WithWaitOnlyProcesses(dependency is null ? [] : [dependency]);
+        var signedTarget = RunningApplicationTarget.FromConfiguration(configuration);
+        var runningTarget = app is not null
+            ? signedTarget.WithWaitOnlyProcesses(ApplicationHostRegistry.LiveHosts(configuration))
+            : signedTarget.WithWaitOnlyExecutables(ApplicationHostRegistry.Paths(configuration)
+                .Concat(args.Get("application-host") is { } host ? [host] : []))
+                .WithWaitOnlyProcesses(dependency is null ? [] : [dependency]);
         options.RunningApplicationsPrompt = args.Has("no-prompt") ? null :
             (request, cancellation) => NativeUpdatePrompt.ShowRunningApplicationsAsync(request, configuration, profilePath, cancellation);
         var target = UpdaterTarget.FromInstalled(installed, configuration.StateRoot);
