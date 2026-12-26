@@ -6,8 +6,8 @@ namespace HeirowInstaller.Core;
 /// <summary>Signed resources that an upgrade can leave in place while checking all other application locks.</summary>
 public sealed class UpdateProcessGuard
 {
-    private sealed record Observer(string Path, long Size, string Sha256);
-    private readonly List<Observer> observers = [];
+    private sealed record RetainedFile(string Path, long Size, string Sha256);
+    private readonly List<RetainedFile> retained = [];
     private readonly string? productId;
     private readonly string? installDirectory;
     private UpdateProcessGuard(InstalledProduct? owner = null)
@@ -22,7 +22,8 @@ public sealed class UpdateProcessGuard
     public static UpdateProcessGuard ForPackage(InstalledProduct? installed, PackageReader package,
         IEnumerable<string> features, IReadOnlyList<string>? requestedPaths = null)
     {
-        if (installed?.PublisherKeySha256 is not { } pin || !installed.Files.Any(file => IsObserver(file.Path))) return None;
+        if (installed?.PublisherKeySha256 is not { } pin ||
+            requestedPaths is null && !installed.Files.Any(file => IsObserver(file.Path))) return None;
         package.VerifySignature(pin, true);
         using var prior = PackageReader.Open(installed.PackagePath);
         prior.VerifySignature(pin, true);
@@ -51,16 +52,23 @@ public sealed class UpdateProcessGuard
             after.LegacyExecutable is not null || after.LegacyMsi is not null) return None;
 
         var guard = new UpdateProcessGuard(installed);
-        foreach (var file in after.Payload.Where(file => IsObserver(file.Path)))
+        // A sparse stage keeps each unrequested file at its installed destination.
+        // Bind it to both signed inventories and the receipt, then pin the verified
+        // bytes through the transaction. Explicit hosts, plug-ins and affected
+        // resources still participate in the process check.
+        var requested = requestedPaths?.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var priorFiles = before.Payload.ToDictionary(file => file.Path, InstallerPlatform.PathComparer);
+        var installedFiles = installed.Files.ToDictionary(file => file.Path, InstallerPlatform.PathComparer);
+        foreach (var file in after.Payload)
         {
-            var old = before.Payload.SingleOrDefault(item => item.Path.Equals(file.Path, InstallerPlatform.PathComparison));
-            var owned = installed.Files.SingleOrDefault(item => item.Path.Equals(file.Path, InstallerPlatform.PathComparison));
-            if (old is null || owned is null ||
+            if (!IsObserver(file.Path) && (requested is null ||
+                Path.GetExtension(file.Path).ToLowerInvariant() is not (".dll" or ".exe"))) continue;
+            if (requested?.Contains(file.Path) == true ||
+                !priorFiles.TryGetValue(file.Path, out var old) || !installedFiles.TryGetValue(file.Path, out var owned) ||
                 !string.Equals(old.TargetRoot, file.TargetRoot, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(owned.TargetRoot, file.TargetRoot, StringComparison.OrdinalIgnoreCase) ||
                 old.Feature is not null && !installed.Features.Contains(old.Feature, StringComparer.OrdinalIgnoreCase) ||
                 file.Feature is not null && !features.Contains(file.Feature, StringComparer.OrdinalIgnoreCase) ||
-                requestedPaths?.Contains(file.Path, StringComparer.OrdinalIgnoreCase) == true ||
                 old.Size != file.Size || !PackageSafety.HashEquals(old.Sha256, file.Sha256) ||
                 !PackageSafety.HashEquals(owned.Sha256, file.Sha256)) continue;
             // A component archive name is not its destination. Even if two known
@@ -76,7 +84,7 @@ public sealed class UpdateProcessGuard
             var prior = PayloadDestinations.Resolve(before, installed.InstallDirectory, installed.Scope, installed.Isolated, old);
             if (!destination.Equals(prior, InstallerPlatform.PathComparison) ||
                 !destination.Equals(PayloadDestinations.ResolveInstalled(installed, owned), InstallerPlatform.PathComparison)) continue;
-            guard.observers.Add(new(destination, file.Size, file.Sha256));
+            guard.retained.Add(new(destination, file.Size, file.Sha256));
         }
         return guard;
     }
@@ -104,7 +112,7 @@ public sealed class UpdateProcessGuard
         var lease = new Lease(productId, installDirectory);
         try
         {
-            foreach (var item in observers)
+            foreach (var item in retained)
             {
                 if (restoring?.Contains(item.Path, InstallerPlatform.PathComparer) == true) continue;
                 FileStream? stream = null;
@@ -130,7 +138,7 @@ public sealed class UpdateProcessGuard
         internal readonly List<FileStream> Images = [];
         internal RunningApplicationTarget Filter(RunningApplicationTarget target) =>
             Images.Count == 0 || target.ProductId != productId || !target.InstallDirectory.Equals(installDirectory, InstallerPlatform.PathComparison)
-                ? target : target.RetainUnchangedObservers(Images.Select(image => image.Name));
+                ? target : target.RetainUnchangedFiles(Images.Select(image => image.Name));
         public void Dispose() { foreach (var image in Images) image.Dispose(); }
     }
 }

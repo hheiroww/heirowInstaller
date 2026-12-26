@@ -13,6 +13,7 @@ internal static partial class UpdaterProgram
         var path = Path.GetFullPath(args.Positionals.ElementAtOrDefault(1) ?? throw new ArgumentException("apply-incremental requires signed update data."));
         PackageSafety.EnsureNoReparsePoints(path);
         using var owner = await HandoffOwnerScope.OpenAsync(args, path, token);
+        using var originalUser = owner.Enter();
         var profilePath = Path.GetFullPath(args.Require("lifecycle-config"));
         var configuration = ApplicationUpdater.ReadConfiguration(profilePath, requireEntryPoint: false);
         var id = args.Require("product-id"); var key = args.Require("trust-key"); var expectedVersion = args.Require("expected-version");
@@ -60,15 +61,16 @@ internal static partial class UpdaterProgram
         var observing = owner.CanObserve(args);
         await UpdaterSchedule.WriteJsonAsync(readyPath, new { status = "ready", helperProcessId = System.Environment.ProcessId, observing }, token);
         var waitingDependency = observing ? null : await WaitForIncrementalOwnerAsync(args, trustedRuntime, token);
-        var runningTarget = RunningApplicationTarget.FromConfiguration(configuration).WithWaitOnlyExecutables(ApplicationHostRegistry.Paths(configuration)
-            .Concat(args.Get("application-host") is { } host ? new[] { host } : []))
-            .WithWaitOnlyProcesses(waitingDependency is null ? [] : new[] { waitingDependency });
+        var runningTarget = RunningApplicationTarget.FromConfiguration(configuration)
+            .WithWaitOnlyExecutables(args.Get("application-host") is { } host ? [host] : [])
+            .WithWaitOnlyProcesses(ApplicationHostRegistry.LiveHosts(configuration))
+            .WithWaitOnlyProcesses(waitingDependency is null ? [] : [waitingDependency]);
         Func<RunningApplicationsRequest, CancellationToken, Task<RunningApplicationsChoice>>? prompt = args.Has("no-prompt") ? null :
             (request, cancellation) => NativeUpdatePrompt.ShowRunningApplicationsAsync(request, configuration, profilePath, cancellation);
         await guard.EnsureClosedAsync(runningTarget, prompt, token);
         if (!PackageSafety.HashEquals(PackageSafety.HashFile(path), feed.Sha256)) throw new CryptographicException("The staged file update changed while applications were closing.");
         using var client = new UpdateClient(configuration.Isolated, transport: new SocketJackUpdateTransport(new Uri(configuration.CredentialOrigin)), requireIncrementalUpdates: true);
-        await using var progress = new IncrementalProgress(statusPath);
+        await using var progress = new IncrementalProgress(statusPath, observing);
         var options = new InstallOptions
         {
             TargetDirectory = configuration.InstallDirectory, StateRoot = configuration.StateRoot, Scope = configuration.Scope,
@@ -77,9 +79,7 @@ internal static partial class UpdaterProgram
             CompanionStopAlreadyHandled = true, RunningApplicationsPrompt = prompt, LogPath = args.Get("log")
         };
         var result = await owner.ApplyUserAsync(options, () => client.ApplyAsync(path, feed, options, progress, token), () => Task.FromResult(false));
-        await progress.CompleteAsync();
-        await ApplicationUpdater.CompleteHandoffAsync(statePath, CancellationToken.None);
-        await UpdaterSchedule.WriteJsonAsync(statusPath, new { status = "updated", result }, CancellationToken.None);
+        await progress.PublishResultAsync(statePath, result);
         if (!args.Has("background")) Print(result);
         return result.RebootRequired ? 3010 : 0;
     }
@@ -114,20 +114,40 @@ internal static partial class UpdaterProgram
         catch (System.ComponentModel.Win32Exception) { throw new InvalidOperationException("The previous updater cannot be inspected. Close it and retry."); }
     }
 
-    private sealed class IncrementalProgress : IProgress<InstallProgress>, IAsyncDisposable
+    internal sealed class IncrementalProgress : IProgress<InstallProgress>, IAsyncDisposable
     {
         private readonly Channel<InstallProgress> channel = Channel.CreateBounded<InstallProgress>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest });
         private readonly Task writer;
         private readonly IProgress<InstallProgress>? mirror;
-        internal IncrementalProgress(string path, IProgress<InstallProgress>? mirror = null)
-        { this.mirror = mirror; writer = WriteAsync(path); }
+        private readonly string statusPath;
+        internal IncrementalProgress(string statusPath, bool observing, IProgress<InstallProgress>? mirror = null)
+        {
+            this.statusPath = statusPath;
+            this.mirror = mirror;
+            // The polling window should never hold the file that publishes the final result.
+            writer = WriteAsync(observing ? InteractiveApplicationUpdate.ProgressPath(statusPath) : statusPath);
+        }
         public void Report(InstallProgress value) { mirror?.Report(value); channel.Writer.TryWrite(value); }
         private async Task WriteAsync(string path)
         {
             await foreach (var progress in channel.Reader.ReadAllAsync())
-                await UpdaterSchedule.WriteJsonAsync(path, new { status = "installing", progress }, CancellationToken.None);
+            {
+                // A missed frame can be replaced by the next one. Do not fault
+                // the writer and then rethrow on disposal after a successful commit.
+                await UpdaterSchedule.TryPublishFeedbackAsync(() =>
+                    UpdaterSchedule.WriteJsonAsync(path, new { status = "installing", progress }, CancellationToken.None), retry: false);
+            }
         }
-        internal async Task CompleteAsync() { channel.Writer.TryComplete(); await writer; }
+        internal async Task PublishResultAsync(string statePath, InstallResult result)
+        {
+            await CompleteAsync();
+            // Only called after Apply has returned its real result. A stale
+            // pending PID is harmless once the helper exits and must not hide that result.
+            await UpdaterSchedule.TryPublishFeedbackAsync(() => ApplicationUpdater.CompleteHandoffAsync(statePath, CancellationToken.None));
+            await UpdaterSchedule.TryPublishFeedbackAsync(() =>
+                UpdaterSchedule.WriteJsonAsync(statusPath, new { status = "updated", result }, CancellationToken.None));
+        }
+        private async Task CompleteAsync() { channel.Writer.TryComplete(); await writer; }
         public async ValueTask DisposeAsync() => await CompleteAsync();
     }
 }

@@ -102,8 +102,8 @@ internal static class ApplicationCommands
                 !options.NoPrompt && !args.Has("silent") && !configuration.Isolated && context.ApplicationRunning)
             {
                 var target = RunningApplicationTarget.FromConfiguration(context.Application)
-                    .WithWaitOnlyExecutables(ApplicationHostRegistry.Paths(context.Application)
-                        .Concat(context.HostExecutable is { } host ? [host] : []));
+                    .WithWaitOnlyProcesses(ApplicationHostRegistry.LiveHosts(context.Application))
+                    .WithWaitOnlyExecutables(context.HostExecutable is { } host ? [host] : []);
                 var review = ReviewedApplicationClosure.Once(target, shownAt, options.RunningApplicationsPrompt!);
                 options.CloseReviewedApplicationsAsync = (guard, ct) => guard.EnsureClosedAsync(target, review, ct);
             }
@@ -163,7 +163,8 @@ internal static class ApplicationCommands
                         result.Status = "updated";
                         result.Available = false;
                         result.CurrentVersion = approved.Version;
-                        await UpdaterSchedule.WriteJsonAsync(options.StatusPath ?? Path.Combine(ApplicationUpdater.StateDirectory(configuration), "status.json"), result, token);
+                        await UpdaterSchedule.TryPublishFeedbackAsync(() => UpdaterSchedule.WriteJsonAsync(
+                            options.StatusPath ?? Path.Combine(ApplicationUpdater.StateDirectory(configuration), "status.json"), result, token));
                         result.Ownership?.Dispose();
                         result.Ownership = null;
                         approved.Reopen(updated, progress!, result.StopMonitor.Token, options.ApplicationHost, applicationManagesChecks: request is not null);

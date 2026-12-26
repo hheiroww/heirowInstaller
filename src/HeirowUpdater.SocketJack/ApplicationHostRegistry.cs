@@ -18,7 +18,7 @@ public static class ApplicationHostRegistry
     }
 
     public static IReadOnlyList<string> Paths(UpdateCompanionConfiguration configuration) =>
-        Registrations(configuration).Select(host => host.ExecutablePath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        LiveHosts(configuration).Select(host => host.ExecutablePath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
     // A later instance of the same host might have no association with this
     // application. The file guard separately checks every actual resource lock.
@@ -30,8 +30,9 @@ public static class ApplicationHostRegistry
         try
         {
             using var process = System.Diagnostics.Process.GetProcessById(host.ProcessId);
-            return Path.GetFileNameWithoutExtension(host.ExecutablePath).Equals(process.ProcessName, InstallerPlatform.PathComparison) &&
-                !process.HasExited && process.StartTime.ToUniversalTime().Ticks == host.StartTimeUtcTicks;
+            return !process.HasExited && process.StartTime.ToUniversalTime().Ticks == host.StartTimeUtcTicks &&
+                process.MainModule?.FileName is { } path &&
+                Path.GetFullPath(path).Equals(host.ExecutablePath, InstallerPlatform.PathComparison);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return false; }
         // An unverified historical PID is insufficient. Restart Manager still

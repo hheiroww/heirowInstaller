@@ -103,7 +103,17 @@ internal static partial class Program
                 await Blocked(UpdateProcessGuard.ForPackage(old, update, old.Features), target, linked.Child.Id,
                     "a second observer path with changed bytes remains guarded independently");
             using (var linked = new ObserverFixture(path, Path.Combine(fixture.Target, "another.dll")))
+            {
                 await Blocked(guard, target, linked.Child.Id, "another application resource locked by an unchanged observer still blocks update");
+                var selected = UpdateProcessGuard.ForPackage(old, next, old.Features, ["app.txt"]);
+                Check((await selected.InspectAsync(target, default)).Count == 0,
+                    "an unchanged verified DLL can remain open during a sparse update");
+                await Blocked(UpdateProcessGuard.ForPackage(old, next, old.Features, ["another.dll"]), target, linked.Child.Id,
+                    "a requested DLL stays guarded even when both manifests agree");
+                prior.Manifest.AffectedResources.Add(new() { Path = "{app}/another.dll" });
+                var explicitTarget = RunningApplicationTarget.FromManifest(prior.Manifest, fixture.Target, "update", ["core", "docs"], "user", true);
+                await Blocked(selected, explicitTarget, linked.Child.Id, "explicitly affected libraries cannot be filtered");
+            }
             await Blocked(guard, target.WithWaitOnlyExecutables([path]), observer.Child.Id, "an explicit host wait survives observer filtering");
             using (var other = PackageReader.Open(original))
             {
@@ -151,7 +161,11 @@ internal static partial class Program
                 ProductId = old.Id, Version = "2.0.0", PackageType = "hfiles", ManifestUrl = service.Url("2.0.0/manifest.json"),
                 FilesUrl = service.Url("2.0.0/files.zip"), TargetManifestSha256 = service.ManifestSha256
             }, old, Path.Combine(directory, "stage"), options);
-            await new InstallerEngine().ApplyPreparedFileUpdateAsync(stage, options, runningApplications: target);
+            using (var linked = new ObserverFixture(path, Path.Combine(fixture.Target, "another.dll")))
+            {
+                await new InstallerEngine().ApplyPreparedFileUpdateAsync(stage, options, runningApplications: target);
+                Check(!linked.Child.HasExited, "sparse replacement preserves a process holding an unchanged library");
+            }
             Check(Installed().Version == "2.0.0" && !observer.Child.HasExited && service.SelectedPaths.SequenceEqual(["app.txt"]) &&
                 File.GetLastWriteTimeUtc(path) == stamp, "signed sparse update and its companion guard preserve a shared observer");
             InstallSparseFixture(fixture, full);

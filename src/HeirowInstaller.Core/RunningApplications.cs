@@ -127,7 +127,16 @@ public sealed class RunningApplicationTarget
         WaitOnlyProcesses = source.WaitOnlyProcesses;
     }
 
-    internal RunningApplicationTarget RetainUnchangedObservers(IEnumerable<string> retained)
+    internal bool Covers(RunningApplicationTarget other) =>
+        ProductId == other.ProductId && Operation == other.Operation && InstallDirectory == other.InstallDirectory &&
+        ExecutablePath == other.ExecutablePath && DeferredMachineMsi == other.DeferredMachineMsi &&
+        other.WaitOnlyExecutables.Count == 0 && other.WaitOnlyProcesses.Count == 0 &&
+        OwnedApplicationImages.SetEquals(other.OwnedApplicationImages) && ExcludedExecutables.SetEquals(other.ExcludedExecutables) &&
+        AffectedResourceFiles.SequenceEqual(other.AffectedResourceFiles, InstallerPlatform.PathComparer) &&
+        InspectionResourceFiles is { } files && other.InspectionResourceFiles is { } incoming &&
+        files.ToHashSet(InstallerPlatform.PathComparer).SetEquals(incoming);
+
+    internal RunningApplicationTarget RetainUnchangedFiles(IEnumerable<string> retained)
     {
         if (InspectionResourceFiles is null) return this;
         var skip = retained.ToHashSet(InstallerPlatform.PathComparer);
@@ -262,7 +271,8 @@ public static partial class RunningApplications
                 continue;
             }
             if (prompt is null) throw new RunningApplicationsException(applications);
-            var message = inspectionTimedOut ? "Windows took too long to check application status. Check again, close a verified listed app, or cancel."
+            var message = inspectionTimedOut && applications.Count == 0 ? "Windows has not confirmed whether files are in use. Check again to resume safely."
+                : inspectionTimedOut ? "Windows took too long to check application status. Check again, close a verified listed app, or cancel."
                 : retry
                 ? "Some applications are still open or restarted. Save your work, finish any save dialogs, then retry or cancel installation."
                 : "These applications use files that must be updated. Save your work before closing them. Applications that cannot be verified must be closed manually.";
@@ -507,20 +517,21 @@ public static partial class RunningApplications
             {
                 error = RmRegisterResources(session, (uint)files.Length, files, 0, IntPtr.Zero, 0, null);
                 if (error != 0) throw new Win32Exception(error, "Unable to register exact installed resources for inspection.");
-                uint count = 0;
-                error = RmGetList(session, out var needed, ref count, null, out _);
-                for (var attempt = 0; error == 234 && attempt < 4; attempt++)
+                // RmGetList scans all registered files on each call. Supply space
+                // for the usual case immediately, including the requesting app.
+                uint count = 32;
+                for (var attempt = 0; attempt < 5; attempt++)
                 {
-                    count = needed;
                     var entries = new ProcessInfo[count];
-                    error = RmGetList(session, out needed, ref count, entries, out _);
+                    error = RmGetList(session, out var needed, ref count, entries, out _);
                     if (error == 0)
                         return entries.Take((int)count).ToDictionary(x => x.Process.Id, x => new Candidate(x.Process.Id,
                             DateTime.FromFileTimeUtc(((long)x.Process.Start.dwHighDateTime << 32) | (uint)x.Process.Start.dwLowDateTime).Ticks,
                             x.Name ?? "", x.ApplicationType, x.ServiceName ?? ""));
+                    if (error != 234) break;
+                    count = needed;
                 }
-                if (error != 0) throw new Win32Exception(error, "Unable to finish inspecting applications using installed resources.");
-                return [];
+                throw new Win32Exception(error, "Unable to finish inspecting applications using installed resources.");
             }
             finally { RmEndSession(session); }
         }

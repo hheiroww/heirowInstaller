@@ -11,6 +11,7 @@ internal static partial class UpdaterProgram
         var root = Path.GetFullPath(args.Positionals.ElementAtOrDefault(1) ?? throw new ArgumentException("apply-files requires a prepared signed directory update."));
         PackageSafety.EnsureNoReparsePoints(root);
         using var owner = await HandoffOwnerScope.OpenAsync(args, root, token);
+        using var originalUser = owner.Enter();
         var profilePath = Path.GetFullPath(args.Require("lifecycle-config"));
         var configuration = ApplicationUpdater.ReadConfiguration(profilePath, requireEntryPoint: false);
         var id = args.Require("product-id"); var key = args.Require("trust-key"); var expectedVersion = args.Require("expected-version");
@@ -65,16 +66,14 @@ internal static partial class UpdaterProgram
         using var window = !observing && owner.CanReopenInstaller(args) ? new CompactUpdateProgress(configuration.Name) : null;
         window?.Report(new("prepare", "", 0, 0));
         var dependency = observing ? null : await WaitForIncrementalOwnerAsync(args, trustedRuntime, token, exitingInstaller: window is not null);
-        var signedTarget = RunningApplicationTarget.FromConfiguration(configuration);
-        var runningTarget = app is not null
-            ? signedTarget.WithWaitOnlyProcesses(ApplicationHostRegistry.LiveHosts(configuration))
-            : signedTarget.WithWaitOnlyExecutables(ApplicationHostRegistry.Paths(configuration)
-                .Concat(args.Get("application-host") is { } host ? [host] : []))
-                .WithWaitOnlyProcesses(dependency is null ? [] : [dependency]);
+        var runningTarget = RunningApplicationTarget.FromConfiguration(configuration)
+            .WithWaitOnlyExecutables(args.Get("application-host") is { } host ? [host] : [])
+            .WithWaitOnlyProcesses(ApplicationHostRegistry.LiveHosts(configuration))
+            .WithWaitOnlyProcesses(dependency is null ? [] : [dependency]);
         options.RunningApplicationsPrompt = args.Has("no-prompt") ? null :
             (request, cancellation) => NativeUpdatePrompt.ShowRunningApplicationsAsync(request, configuration, profilePath, cancellation);
         var target = UpdaterTarget.FromInstalled(installed, configuration.StateRoot);
-        await using var progress = new IncrementalProgress(statusPath, window);
+        await using var progress = new IncrementalProgress(statusPath, observing, window);
         using var sessions = await TargetUpdateSessions.CreateAsync([target], new ScheduleConfiguration(), configuration.Isolated, token);
         var result = await owner.ApplyUserAsync(options,
             () => sessions[target].RunAsync(client => client.ApplyPreparedFilesAsync(target, root, options, progress, token, runningTarget), token),
@@ -84,9 +83,7 @@ internal static partial class UpdaterProgram
                 using var metadata = PackageReader.OpenMetadata(prepared.MetadataPath);
                 return await new InstallerEngine().PrepareAdministrativeRequirementsAsync(metadata, new InstallerEngine().Plan(metadata, options), options, progress, token, prepared);
             });
-        await progress.CompleteAsync();
-        await ApplicationUpdater.CompleteHandoffAsync(statePath, CancellationToken.None);
-        await UpdaterSchedule.WriteJsonAsync(statusPath, new { status = "updated", result }, CancellationToken.None);
+        await progress.PublishResultAsync(statePath, result);
         if (window is not null && !maintenance.StopRequested)
             new InteractiveApplicationUpdate(id, configuration.Scope, configuration.StateRoot, configuration.InstallDirectory,
                 key, expectedVersion, args.Require("target-manifest-sha256"),

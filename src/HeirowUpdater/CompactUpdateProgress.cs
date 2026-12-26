@@ -46,15 +46,19 @@ internal sealed class CompactUpdateProgress : IProgress<InstallProgress>, IDispo
                 var value = latest;
                 var phase = value.Phase switch
                 {
-                    "download" or "manifest" => "Downloading update",
+                    "download" or "manifest" or "network" => "Downloading update",
+                    "diff" => "Checking installed files",
                     "verify" or "verify-update" or "verify-stage" => "Verifying files",
-                    "prepare" or "extract" => "Preparing update",
+                    "prepare" or "extract" or "stage" => "Preparing update",
+                    "applications" => "Checking for files in use",
+                    "metadata" or "complete" => "Finishing update",
                     "launch" => "Opening application",
                     _ => "Installing update"
                 };
-                bar.Style = value.Total > 0 ? ProgressBarStyle.Continuous : ProgressBarStyle.Marquee;
+                var showFraction = value.Total > 0 && value.Completed < value.Total;
+                bar.Style = showFraction ? ProgressBarStyle.Continuous : ProgressBarStyle.Marquee;
                 bar.Value = (int)(value.Fraction * 100);
-                detail.Text = value.Total > 0 ? $"{phase}    {bar.Value}%" : phase + "…";
+                detail.Text = showFraction ? $"{phase}    {bar.Value}%" : phase + "…";
             }
             using var timer = new System.Windows.Forms.Timer { Interval = 100 };
             timer.Tick += (_, _) => { if (finished) window.Close(); else Refresh(); };

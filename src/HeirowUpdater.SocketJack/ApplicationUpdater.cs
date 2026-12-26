@@ -483,13 +483,17 @@ public static class ApplicationUpdater
                 using var current = Process.GetCurrentProcess();
                 var handoff = await Authorized(client => client.PrepareInstallerHandoffAsync(target, check, current.Id, current.StartTime.ToUniversalTime().Ticks, policy, options.UpdateProgress, cancellationToken), allowSignInPrompt: true);
                 // Keep the application available until the signed update has been staged.
+                options.UpdateProgress?.Report(new("applications", "", 0, 0));
                 if (options.CloseReviewedApplicationsAsync is { } close) await close(guard, cancellationToken);
                 if (AppRunning()) await Status("waiting-for-applications", check);
-                var runningTarget = RunningApplicationTarget.FromConfiguration(configuration).WithWaitOnlyExecutables(
-                    ApplicationHostRegistry.Paths(configuration).Concat(options.ApplicationHost is { } host ? [host] : []));
                 if (check.Feed.PackageType != "hfiles")
+                {
+                    var runningTarget = RunningApplicationTarget.FromConfiguration(configuration)
+                        .WithWaitOnlyProcesses(ApplicationHostRegistry.LiveHosts(configuration))
+                        .WithWaitOnlyExecutables(options.ApplicationHost is { } host ? [host] : []);
                     await guard.EnsureClosedAsync(runningTarget,
                         options.NoPrompt ? null : options.RunningApplicationsPrompt, cancellationToken);
+                }
                 void HandoffValue(string name, string value) { if (!handoff.ArgumentList.Contains(name)) { handoff.ArgumentList.Add(name); handoff.ArgumentList.Add(value); } }
                 HandoffValue("--lifecycle-config", configurationPath); HandoffValue("--lifecycle-state", statePath);
                 var readyIndex = handoff.ArgumentList.IndexOf("--lifecycle-ready");

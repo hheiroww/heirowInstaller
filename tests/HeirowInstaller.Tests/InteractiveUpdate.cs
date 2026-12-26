@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Text.Json;
 using HeirowInstaller.Core;
 using HeirowInstaller.Desktop;
 using HeirowUpdater;
@@ -19,6 +20,7 @@ internal sealed partial class AcceptanceSuite
             Environment.ProcessPath!, "Fixture", Environment.ProcessPath!, "manual", false);
         True(ApplicationHostRegistry.IsLive(runningHost));
         True(!ApplicationHostRegistry.IsLive(runningHost with { ExecutablePath = "unrelated.exe" }));
+        True(!ApplicationHostRegistry.IsLive(runningHost with { ExecutablePath = Path.Combine(Path.GetTempPath(), Path.GetFileName(Environment.ProcessPath!)) }));
         True(!ApplicationHostRegistry.IsLive(runningHost with { StartTimeUtcTicks = runningHost.StartTimeUtcTicks - 1 }));
         True(!Requested("install-from-app", "--background"));
         True(!Requested("install-from-app", "--no-prompt"));
@@ -68,6 +70,7 @@ internal sealed partial class AcceptanceSuite
         var approved = new InteractiveApplicationUpdate(manifest.Id, "user", area, directory,
             package.PublisherKeySha256!, manifest.Version, package.ReadSignedManifestSha256());
         var result = new InstallResult { ProductId = manifest.Id, InstallDirectory = directory, Version = manifest.Version };
+        await InteractiveFeedbackAsync(area, approved, result);
         True(approved.Matches(result));
         True(!approved.Matches(null));
         result.RebootRequired = true;
@@ -89,5 +92,34 @@ internal sealed partial class AcceptanceSuite
         });
         await File.WriteAllTextAsync(executable, "changed");
         True(approved.OpenVerifiedImage(package) is null);
+    }
+
+    private static async Task InteractiveFeedbackAsync(string area, InteractiveApplicationUpdate approved, InstallResult result)
+    {
+        int attempts = 0;
+        True(await UpdaterSchedule.TryPublishFeedbackAsync(() => ++attempts switch
+        {
+            1 => throw new UnauthorizedAccessException(),
+            2 => throw new IOException(),
+            _ => Task.CompletedTask
+        }));
+        Equal(3, attempts);
+        await Throws<OperationCanceledException>(() => UpdaterSchedule.TryPublishFeedbackAsync(() => throw new OperationCanceledException()));
+
+        // Reproduce a permanently blocked progress replacement and an unreadable
+        // lifecycle record. Neither may turn a completed install into a failed one.
+        var status = Path.Combine(area, "status.json");
+        var state = Path.Combine(area, "state.json");
+        Directory.CreateDirectory(InteractiveApplicationUpdate.ProgressPath(status));
+        await File.WriteAllTextAsync(state, "{");
+        await using (var progress = new UpdaterProgram.IncrementalProgress(status, observing: true))
+        {
+            progress.Report(new("install", "", 1, 1));
+            await progress.PublishResultAsync(state, result);
+        }
+        using var published = JsonDocument.Parse(await File.ReadAllBytesAsync(status));
+        Equal("updated", published.RootElement.GetProperty("status").GetString());
+        True(approved.Matches(published.RootElement.GetProperty("result").Deserialize<InstallResult>(InstallerJson.Options)));
+        Equal("{", await File.ReadAllTextAsync(state));
     }
 }

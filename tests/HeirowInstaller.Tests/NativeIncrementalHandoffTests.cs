@@ -9,7 +9,8 @@ internal sealed partial class AcceptanceSuite
     private async Task NativeIncrementalHandoff()
     {
         if (!OperatingSystem.IsWindows()) return;
-        var area = Area("native-incremental-handoff"); var source = Path.Combine(area, "source"); Directory.CreateDirectory(source);
+        // Keep the versioned helper below the Windows process launch path limit.
+        var area = Area("nih"); var source = Path.Combine(area, "source"); Directory.CreateDirectory(source);
         var native = FindUpdaterCli(); File.Copy(native, Path.Combine(source, "heirowUpdater.exe"));
         SignedHandoffOwner.CopyPayload(source);
         File.WriteAllText(Path.Combine(source, "application.exe"), "non-executed app fixture");

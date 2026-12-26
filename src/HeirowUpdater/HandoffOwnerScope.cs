@@ -8,13 +8,16 @@ internal static partial class UpdaterProgram
     {
         private readonly InstallerUserContext? user;
         private readonly UpdaterOwnerHandshake.AuthenticatedOwner? handshake;
-        private readonly IDisposable? ambient;
         private readonly int pid;
         private readonly long start;
         private bool verifiedSharedOwner;
         private bool verifiedInstallerOwner;
         private HandoffOwnerScope(UpdaterOwnerHandshake.AuthenticatedOwner? handshake, int pid, long start)
-        { this.handshake = handshake; user = handshake?.User; this.pid = pid; this.start = start; if (OperatingSystem.IsWindows()) ambient = user?.Enter(); }
+        { this.handshake = handshake; user = handshake?.User; this.pid = pid; this.start = start; }
+
+        // Enter in the helper's execution context. An AsyncLocal set inside
+        // OpenAsync would be restored when that factory returns to its caller.
+        internal IDisposable? Enter() => OperatingSystem.IsWindows() ? user?.Enter() : null;
 
         internal static async Task<HandoffOwnerScope> OpenAsync(Arguments args, string stage, CancellationToken token)
         {
@@ -71,6 +74,6 @@ internal static partial class UpdaterProgram
             options.AdministratorRequirementsHandled = true;
             var result = await user.RunAsOriginalUserAsync(apply); result.RebootRequired |= reboot; return result;
         }
-        public void Dispose() { ambient?.Dispose(); handshake?.Dispose(); }
+        public void Dispose() => handshake?.Dispose();
     }
 }

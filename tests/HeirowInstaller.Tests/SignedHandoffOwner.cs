@@ -36,8 +36,7 @@ internal static class SignedHandoffOwner
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(75));
         var receipt = request + ".child";
         while (!File.Exists(receipt)) { if (owner.HasExited) throw new Exception(await error); await Task.Delay(10, timeout.Token); }
-        Child? child = null;
-        while (child is null) { try { child = JsonSerializer.Deserialize<Child>(File.ReadAllText(receipt)); } catch (JsonException) { await Task.Delay(10, timeout.Token); } }
+        var child = JsonSerializer.Deserialize<Child>(File.ReadAllText(receipt)) ?? throw new InvalidDataException("Missing child identity.");
         using var process = Process.GetProcessById(child.Pid);
         if (process.StartTime.ToUniversalTime().Ticks != child.Start) throw new InvalidDataException("Fixture child identity changed.");
         _ = process.Handle; // Retain this exact process even if it exits before the acknowledgement.
@@ -57,7 +56,10 @@ internal static class SignedHandoffOwner
             start.ArgumentList[start.ArgumentList.IndexOf(name) + 1] = value;
         UpdaterOwnerHandshake.Attach(start, current.Id, current.StartTime.ToUniversalTime().Ticks, request.Binding);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start owned helper.");
-        File.WriteAllText(path + ".child", JsonSerializer.Serialize(new Child(process.Id, process.StartTime.ToUniversalTime().Ticks)));
+        // Publish only after the writer releases the file. The parent must never
+        // observe a locked or partially written process identity.
+        File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(new Child(process.Id, process.StartTime.ToUniversalTime().Ticks)));
+        File.Move(path + ".tmp", path + ".child");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         while (!File.Exists(path + ".ready")) await Task.Delay(10, timeout.Token);
         var accepted = UpdaterOwnerHandshake.WaitForAcceptanceAsync(start, timeout.Token);

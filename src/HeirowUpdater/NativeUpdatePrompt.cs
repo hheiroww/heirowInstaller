@@ -409,7 +409,7 @@ internal static class NativeUpdatePrompt
         internal RunningApplicationsGame(RunningApplicationsRequest request, string? acceptanceChoice, string? capturePath)
         {
             this.request = request; this.acceptanceChoice = acceptanceChoice; this.capturePath = capturePath;
-            Window.Title = request.ProductName + " | Close apps | heirowUpdater";
+            Window.Title = request.ProductName + (request.Applications.Count == 0 ? " | Checking files" : " | Close apps") + " | heirowUpdater";
             Window.AllowUserResizing = false; IsMouseVisible = true; IsFixedTimeStep = true; TargetElapsedTime = TimeSpan.FromSeconds(1d / 60);
             InactiveSleepTime = TimeSpan.FromMilliseconds(40); Content.RootDirectory = "Content";
             graphics = new GraphicsDeviceManager(this) { PreferredBackBufferWidth = Width, PreferredBackBufferHeight = Height,
@@ -523,8 +523,11 @@ internal static class NativeUpdatePrompt
                     44, y + 51, 688, 18, 8, confirmForceClose || !application.CanRequestClose ? Orange : Muted);
             }
             var pages = (listed.Count + 2) / 3;
-            Label(listed.Count + (listed.Count == 1 ? " listed app" : " listed apps") + (pages > 1 ? "  ·  Page " + (page + 1) + " of " + pages : ""), 32, 508, 300, 24, 9, Muted);
-            Action("details", details ? "App list" : "Details", 352, 503, 130, false, game.ToggleDetails, 34);
+            if (listed.Count > 0)
+            {
+                Label(listed.Count + (listed.Count == 1 ? " listed app" : " listed apps") + (pages > 1 ? "  ·  Page " + (page + 1) + " of " + pages : ""), 32, 508, 300, 24, 9, Muted);
+                Action("details", details ? "App list" : "Details", 352, 503, 130, false, game.ToggleDetails, 34);
+            }
             if (page > 0) Action("previous", "Previous", 502, 503, 116, false, () => game.ShowPage(-1), 34);
             if (page + 1 < pages) Action("next", "Next", 634, 503, 116, false, () => game.ShowPage(1), 34);
             Paragraph(confirmForceClose ? "Confirm only after saving. Other apps and processes will not be forced to close." : request.InspectionTimedOut ? request.Message : "Close apps preserves save prompts. Force close… requires a separate confirmation.", 32, 543, 710, 35, 9, Muted);

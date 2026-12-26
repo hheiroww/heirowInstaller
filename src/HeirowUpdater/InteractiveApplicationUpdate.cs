@@ -32,16 +32,18 @@ internal sealed record InteractiveApplicationUpdate(string ProductId, string Sco
     }
 
     internal static bool Accepted(string path) => Read(path) is { Status: "ready", Observing: true };
+    internal static string ProgressPath(string statusPath) => Path.Combine(Path.GetDirectoryName(statusPath)!, "progress.json");
 
     internal static async Task<InstallResult?> ObserveAsync(Process helper, string readyPath,
         IProgress<InstallProgress> progress, CancellationToken token)
     {
         var path = Path.Combine(Path.GetDirectoryName(readyPath)!, "status.json");
+        var progressPath = ProgressPath(path);
         progress.Report(new("install", "", 0, 0));
         var exit = helper.WaitForExitAsync(token);
         while (!exit.IsCompleted)
         {
-            if (Read(path) is { Status: "installing", Progress: { } value }) progress.Report(value);
+            if (Read(progressPath) is { Status: "installing", Progress: { } value }) progress.Report(value);
             await Task.WhenAny(exit, Task.Delay(180, token));
         }
         await exit;

@@ -565,10 +565,21 @@ public sealed partial class InstallerEngine
     }
 
     private static async Task EnsureApplicationsClosedAsync(InstallPlan plan, InstallOptions options, string operation,
-        IProgress<InstallProgress>? progress, CancellationToken cancellationToken, UpdateProcessGuard.Lease? held = null)
+        IProgress<InstallProgress>? progress, CancellationToken cancellationToken, UpdateProcessGuard.Lease? held = null,
+        RunningApplicationTarget? runningApplications = null)
     {
-        Task Guard(RunningApplicationTarget target) => RunningApplications.EnsureClosedAsync(
-            held?.Filter(target) ?? target, options.RunningApplicationsPrompt, cancellationToken);
+        RunningApplicationTarget? checkedTarget = null;
+        async Task Guard(RunningApplicationTarget target)
+        {
+            target = held?.Filter(target) ?? target;
+            // Most file updates describe the same resources three times (profile,
+            // installed manifest, target manifest). One guard already verifies a
+            // quiet interval. Never reuse it across transactions or a changed set.
+            if (checkedTarget?.Covers(target) == true) return;
+            await RunningApplications.EnsureClosedAsync(target, options.RunningApplicationsPrompt, cancellationToken);
+            checkedTarget = target;
+        }
+        if (runningApplications is not null) await Guard(runningApplications);
         // Removed or deselected payloads can still be loaded. Check the old signed
         // inventory as well as the incoming one without scanning saved backup trees.
         var previous = FindInstalled(plan.Manifest.Id, options, plan.Scope);

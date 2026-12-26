@@ -126,6 +126,21 @@ internal static class UpdaterSchedule
         try { await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(value, InstallerJson.Options), token); File.Move(temporary, path, true); }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
+    // Feedback is advisory. Do not use this for readiness, authorization,
+    // the installation itself, or any other operation that must succeed.
+    internal static async Task<bool> TryPublishFeedbackAsync(Func<Task> publish, bool retry = true)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try { await publish(); return true; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                if (!retry || attempt >= 4) return false;
+                await Task.Delay(30 << attempt);
+            }
+            catch (Exception error) when (error is JsonException or InvalidDataException) { return false; }
+        }
+    }
     private static void Validate(ScheduleConfiguration configuration)
     {
         if (configuration.IntervalMinutes is < 15 or > 1440) throw new ArgumentException("Update check interval must be between 15 and 1440 minutes.");
